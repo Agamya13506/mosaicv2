@@ -1,0 +1,45 @@
+.water-mark { display: block; flex: none; }
+.brand-mark { --water-edge: #a4c6e9; --water-light: #fffbed; --water-shadow: #d2ebff; }
+.water-loader {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  justify-items: center;
+  place-content: center;
+  gap: 12px;
+  min-height: 180px;
+  color: var(--deep);
+  font-size: 13px;
+}
+.water-entry {
+  overflow: hidden;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: radial-gradient(ellipse at 70% 92%, #fff7cc99, transparent 43%),
+    radial-gradient(ellipse at 49% 46%, #f0f8ff, transparent 55%),
+    linear-gradient(145deg, #89afd0, #dceeff 64%, #b7d6eb);
+}
+.water-whirlpool {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+  opacity: 0;
+  pointer-events: none;
+  animation: water-gather 490ms cubic-bezier(.32,.01,.48,1) both;
+}
+.water-crest { animation: water-circulate 1500ms linear infinite; }
+@keyframes water-circulate { to { stroke-dashoffset: -100; } }
+@keyframes water-gather {
+  0% { transform: scale(1.55) rotate(-38deg); opacity: 0; }
+  22% { opacity: .56; }
+  100% { transform: scale(.065) rotate(24deg); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .water-crest, .water-whirlpool { display: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .water-entry { background: var(--ice); }
+  .water-whirlpool { display: none; }
+}

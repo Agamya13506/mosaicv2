@@ -1,0 +1,55 @@
+x-python: &python
+  build:
+    context: .
+    dockerfile: apps/api/Dockerfile
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_DB: mosaic
+      POSTGRES_USER: mosaic
+      POSTGRES_PASSWORD: ${MOSAIC_POSTGRES_PASSWORD:?Set MOSAIC_POSTGRES_PASSWORD in .env}
+    volumes:
+      - transit-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mosaic -d mosaic"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+  api:
+    <<: *python
+    env_file: .env
+    environment:
+      MOSAIC_DB: /data/mosaic.db
+      PGHOST: db
+      PGUSER: mosaic
+      PGDATABASE: mosaic
+      PGPASSWORD: ${MOSAIC_POSTGRES_PASSWORD}
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - mosaic-data:/data
+      - ./data:/srv/mosaic/data:ro
+      - ./artifacts:/srv/mosaic/artifacts:ro
+    ports:
+      - "8000:8000"
+  collector:
+    <<: *python
+    env_file: .env
+    command: ["python", "-m", "mosaic_collector"]
+    restart: unless-stopped
+    volumes:
+      - ./data/raw:/srv/mosaic/data/raw
+  web:
+    build:
+      context: ./apps/web
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000/api/v1}
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+volumes:
+  mosaic-data:
+  transit-db:

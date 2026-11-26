@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mosaic-collector"
+version = "0.1.0"
+description = "MOSAIC v3.1 Delhi OTD GTFS-Realtime collector worker."
+requires-python = ">=3.12"
+dependencies = [
+  "httpx>=0.28",
+  "gtfs-realtime-bindings>=1.0",
+  "pandas>=2.2",
+  "pyarrow>=17.0",
+  "python-dotenv>=1.0",
+]
+
+[project.scripts]
+mosaic-collector = "mosaic_collector.collector:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["mosaic_collector*"]
+

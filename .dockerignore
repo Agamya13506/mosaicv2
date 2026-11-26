@@ -1,0 +1,13 @@
+**
+!apps/
+!apps/api/
+!apps/api/requirements.txt
+!apps/api/app/
+!apps/api/app/*.py
+!apps/collector/
+!apps/collector/mosaic_collector/
+!apps/collector/mosaic_collector/*.py
+!ml/
+!ml/requirements.txt
+!ml/mosaic_ml/
+!ml/mosaic_ml/*.py

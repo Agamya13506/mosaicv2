@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mosaic-ml"
+version = "0.1.0"
+description = "MOSAIC v3.1 Delhi real-data ML models, matching pipeline, and honest evaluation."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+  "numpy>=2.0",
+  "pandas>=2.2",
+  "pyarrow>=17.0",
+  "scikit-learn>=1.5",
+  "xgboost>=2.1",
+  "joblib>=1.4",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+mosaic-ml = "mosaic_ml.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["mosaic_ml*"]
+

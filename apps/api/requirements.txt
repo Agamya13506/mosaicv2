@@ -1,0 +1,8 @@
+fastapi==0.135.1
+uvicorn==0.41.0
+httpx==0.28.1
+pytest==9.0.2
+
+python-dotenv==1.2.1
+-r ../../ml/requirements.txt
+psycopg[binary]>=3.2,<4
