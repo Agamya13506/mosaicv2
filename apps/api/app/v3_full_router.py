@@ -27,6 +27,7 @@ from app.v3_router import (
     _latest_positions_files,
     compute_live_kinematics,
     load_registry_summary,
+    resolve_artifact_path,
 )
 from mosaic_ml.advisory import compute_drift_report, compute_hold_advice, evaluate_holding_policies
 from mosaic_ml.anomaly_model import AnomalyDetector
@@ -89,15 +90,15 @@ def _get_arrival_bundle():
     summary = load_registry_summary()
     if not summary:
         return None
-    path = _artifacts_root() / "model_a_arrival" / summary["version"] / "model.joblib"
-    return load_artifact(path) if path.exists() else None
+    path = resolve_artifact_path("model_a_arrival", summary.get("version"))
+    return load_artifact(path) if path is not None else None
 
 
 def _get_segment_model(stop_events: pd.DataFrame) -> SegmentTravelModel:
     summary = load_registry_summary()
     if summary:
-        path = _artifacts_root() / "model_b_segment_stats" / summary["version"] / "model.joblib"
-        if path.exists():
+        path = resolve_artifact_path("model_b_segment_stats", summary.get("version"))
+        if path is not None:
             return load_artifact(path)
     return build_segment_travel_stats(stop_events, min_observations=2)
 
@@ -319,8 +320,8 @@ def list_alerts(status: Literal["active", "resolved", "all"] = "active") -> dict
         summary = load_registry_summary()
         files = _latest_positions_files(4)
         if summary and files:
-            mpath = _artifacts_root() / "model_c_anomaly" / summary["version"] / "model.joblib"
-            if mpath.exists():
+            mpath = resolve_artifact_path("model_c_anomaly", summary.get("version"))
+            if mpath is not None:
                 det: AnomalyDetector = load_artifact(mpath)
                 pos_df = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
                 coord_lookup = (
@@ -633,6 +634,56 @@ def _check_admin_token(x_admin_token: str | None) -> None:
         raise HTTPException(403, "Valid X-Admin-Token header required for model operations.")
 
 
+def _auto_retrain_config() -> dict[str, Any]:
+    try:
+        return _get_state("auto_retrain_config")
+    except HTTPException:
+        return {
+            "enabled": os.getenv("MOSAIC_AUTO_RETRAIN", "0") == "1",
+            "schedule_ist": "02:00",
+            "last_auto_run_date": None,
+        }
+
+
+_AUTO_THREAD_STARTED = False
+
+
+def _ensure_auto_retrain_worker() -> None:
+    global _AUTO_THREAD_STARTED
+    if _AUTO_THREAD_STARTED:
+        return
+    _AUTO_THREAD_STARTED = True
+
+    def _loop() -> None:
+        import time
+
+        while True:
+            try:
+                cfg = _auto_retrain_config()
+                if cfg.get("enabled"):
+                    now_ist = pd.Timestamp.now(tz="Asia/Kolkata")
+                    today = now_ist.strftime("%Y-%m-%d")
+                    if now_ist.hour == 2 and cfg.get("last_auto_run_date") != today:
+                        matched_dir = _latest_matched_dir()
+                        if matched_dir is not None:
+                            se = pd.read_parquet(matched_dir / "stop_events.parquet")
+                            hw_path = matched_dir / "headways.parquet"
+                            hw = pd.read_parquet(hw_path) if hw_path.exists() else None
+                            run_retraining_cycle(
+                                se,
+                                headways=hw,
+                                artifacts_dir=_artifacts_root(),
+                                model_cards_dir=Path(os.getenv("MODEL_CARDS_DIR", "docs/MODEL_CARDS")),
+                            )
+                            cfg["last_auto_run_date"] = today
+                            _save_state("auto_retrain_config", "v3_config", cfg)
+            except Exception:
+                pass
+            time.sleep(1800)
+
+    threading.Thread(target=_loop, daemon=True).start()
+
+
 @full_router.get("/models/history")
 def model_history() -> dict[str, Any]:
     """Continual retraining runs, champion/challenger promotions, and rollbacks."""
@@ -641,8 +692,79 @@ def model_history() -> dict[str, Any]:
         "active": load_registry_summary(),
         "items": read_continual_log(art),
         "postgis_configured": postgres_configured(),
+        "auto_retrain": _auto_retrain_config(),
         "source_type": "observed",
     }
+
+
+class AutoScheduleRequest(BaseModel):
+    enabled: bool
+
+
+@full_router.post("/models/auto-schedule")
+def set_auto_retrain_schedule(
+    body: AutoScheduleRequest,
+    x_admin_token: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Enable or disable automatic nightly Model A retraining (02:00 IST)."""
+    _check_admin_token(x_admin_token)
+    cfg = _auto_retrain_config()
+    cfg["enabled"] = body.enabled
+    _save_state("auto_retrain_config", "v3_config", cfg)
+    if body.enabled:
+        _ensure_auto_retrain_worker()
+    return cfg
+
+
+class RiderReportCreate(BaseModel):
+    category: Literal["crowded_bus", "ac_issue", "stop_blocked", "heavy_traffic"]
+    target: str = Field(min_length=1, max_length=100)
+    note: str = Field(default="", max_length=240)
+
+
+@full_router.get("/reports")
+def list_rider_reports() -> dict[str, Any]:
+    """Active unverified rider notes (45-minute expiry, kept separate from official closures)."""
+    now = datetime.now(timezone.utc)
+    raw = _list_state("v3_rider_report")
+    active: list[dict[str, Any]] = []
+    for item in raw:
+        try:
+            exp = datetime.fromisoformat(item["expires_at"])
+            rem = (exp - now).total_seconds()
+            if rem > 0:
+                entry = dict(item)
+                entry["minutes_left"] = max(1, int(rem // 60) + 1)
+                active.append(entry)
+        except Exception:
+            continue
+    return {"items": active, "source_type": "observed"}
+
+
+@full_router.post("/reports")
+def create_rider_report(body: RiderReportCreate) -> dict[str, Any]:
+    """Submit a short-lived unverified rider observation (45-minute auto-expiry)."""
+    now = datetime.now(timezone.utc)
+    rid = f"rep_{uuid.uuid4().hex[:10]}"
+    labels = {
+        "crowded_bus": "Bus crowded",
+        "ac_issue": "AC not working",
+        "stop_blocked": "Stop or gate blocked",
+        "heavy_traffic": "Heavy road traffic",
+    }
+    rec = {
+        "id": rid,
+        "category": body.category,
+        "label": labels[body.category],
+        "target": body.target.strip(),
+        "note": body.note.strip(),
+        "verification": "unverified_rider",
+        "source_type": "observed",
+        "created_at": now.isoformat(),
+        "expires_at": (now + pd.Timedelta(minutes=45)).isoformat(),
+        "minutes_left": 45,
+    }
+    return _save_state(rid, "v3_rider_report", rec)
 
 
 @full_router.post("/models/retrain")

@@ -175,3 +175,12 @@ def test_v3_full_planner_alerts_scenarios_advisory_evaluation(tmp_path: Path, mo
     assert tracked["live_buses"][0]["upcoming_stops"]
     assert tracked["live_buses"][0]["upcoming_stops"][0]["eta_s"] >= 20.0
 
+    # Peak-hour forecast, rider reports, and auto-retrain toggle
+    peak = client.get("/api/v1/forecast/routes?horizon=30&hour=9").json()
+    assert peak["target_hour_ist"] == 9
+    rep = client.post("/api/v1/reports", json={"category": "crowded_bus", "target": "Bus 295", "note": "Standing room only"}).json()
+    assert rep["minutes_left"] == 45
+    assert len(client.get("/api/v1/reports").json()["items"]) >= 1
+    sched = client.post("/api/v1/models/auto-schedule", json={"enabled": True}).json()
+    assert sched["enabled"] is True
+

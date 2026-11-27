@@ -32,7 +32,7 @@ for origin in tuple(origins):
         origins.update(f"{url.scheme}://{host}{port}" for host in ("localhost", "127.0.0.1", "[::1]"))
 
 app.add_middleware(CORSMiddleware, allow_origins=sorted(origins),
-                   allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
+                   allow_methods=["GET", "POST"], allow_headers=["Content-Type", "X-Admin-Token"])
 DB = os.getenv("MOSAIC_DB", "./mosaic.db")
 
 def connect():

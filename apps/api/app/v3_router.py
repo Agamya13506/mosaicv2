@@ -65,6 +65,23 @@ def load_registry_summary() -> dict[str, Any] | None:
     return json.loads(summary_path.read_text(encoding="utf-8"))
 
 
+def resolve_artifact_path(model_name: str, preferred_version: str | None = None) -> Path | None:
+    """Resolve `model.joblib` for a model family, falling back when continual retraining updates Model A."""
+    base = _artifacts_root() / model_name
+    if preferred_version:
+        cand = base / preferred_version / "model.joblib"
+        if cand.exists():
+            return cand
+    prelim = base / "preliminary_v1" / "model.joblib"
+    if prelim.exists():
+        return prelim
+    if base.exists():
+        candidates = sorted(base.glob("*/model.joblib"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if candidates:
+            return candidates[0]
+    return None
+
+
 @router.get("/data/status")
 def data_status() -> dict[str, Any]:
     """Collector health, archived days, and matching coverage summary."""
@@ -269,7 +286,11 @@ def route_reliability(route_id: str) -> dict[str, Any]:
 
 
 @router.get("/forecast/routes")
-def forecast_routes(horizon: int = Query(30), limit: int = Query(20, ge=1, le=100)) -> dict[str, Any]:
+def forecast_routes(
+    horizon: int = Query(30),
+    limit: int = Query(20, ge=1, le=100),
+    hour: int | None = Query(default=None, ge=0, le=23),
+) -> dict[str, Any]:
     """Predicted route run-time slowdown for 15/30/60 min downstream horizons using Model A (§6.1)."""
     if horizon not in (15, 30, 60):
         raise HTTPException(422, "horizon must be 15, 30, or 60")
@@ -278,8 +299,8 @@ def forecast_routes(horizon: int = Query(30), limit: int = Query(20, ge=1, le=10
     if summary is None or matched_dir is None:
         raise HTTPException(503, "Trained Model A or matched stop events are not available yet.")
 
-    model_path = _artifacts_root() / "model_a_arrival" / summary["version"] / "model.joblib"
-    if not model_path.exists():
+    model_path = resolve_artifact_path("model_a_arrival", summary.get("version"))
+    if model_path is None:
         raise HTTPException(503, "Model A artifact file missing.")
 
     bundle = load_artifact(model_path)
@@ -288,12 +309,17 @@ def forecast_routes(horizon: int = Query(30), limit: int = Query(20, ge=1, le=10
     hw = pd.read_parquet(hw_path) if hw_path.exists() else None
     arrival_df = build_arrival_training_frame(se, hw)
     if arrival_df.empty:
-        return {"items": [], "horizon_min": horizon, "source_type": "predicted"}
+        return {"items": [], "horizon_min": horizon, "target_hour_ist": hour, "source_type": "predicted"}
 
-    # Project downstream horizon by shifting observed_at forward by `horizon` minutes and scaling remaining stops
+    # Project downstream horizon or rush-hour bucket (in Asia/Kolkata IST)
     horizon_scale = {15: 1.0, 30: 2.0, 60: 4.0}[horizon]
     proj_df = arrival_df.copy()
-    proj_df["observed_at"] = pd.to_datetime(proj_df["observed_at"], utc=True) + pd.Timedelta(minutes=horizon)
+    ts_utc = pd.to_datetime(proj_df["observed_at"], utc=True) + pd.Timedelta(minutes=horizon)
+    if hour is not None:
+        ts_ist = ts_utc.dt.tz_convert("Asia/Kolkata")
+        ts_ist = ts_ist.apply(lambda t: t.replace(hour=hour, minute=0, second=0))
+        ts_utc = ts_ist.dt.tz_convert("UTC")
+    proj_df["observed_at"] = ts_utc
     proj_df["stops_remaining"] = proj_df["stops_remaining"] * horizon_scale
 
     preds = bundle.predict_frame(proj_df)
@@ -322,10 +348,11 @@ def forecast_routes(horizon: int = Query(30), limit: int = Query(20, ge=1, le=10
     routes_path = _data_root() / "processed" / "gtfs_static" / "mdb-3666-202611231654" / "routes.parquet"
     route_names: dict[str, str] = {}
     if routes_path.exists():
-        rdf = pd.read_parquet(routes_path, columns=["route_id", "route_short_name", "route_desc"])
+        rdf = pd.read_parquet(routes_path)
         for _, rr in rdf.iterrows():
-            short = str(rr["route_short_name"] or rr["route_id"])
-            desc = "" if pd.isna(rr["route_desc"]) else f" ({str(rr['route_desc'])[:42]})"
+            short = str(rr.get("route_short_name") or rr["route_id"])
+            raw_desc = rr.get("route_desc") if "route_desc" in rdf.columns else rr.get("route_long_name")
+            desc = "" if raw_desc is None or pd.isna(raw_desc) or not str(raw_desc).strip() else f" ({str(raw_desc)[:42]})"
             route_names[str(rr["route_id"])] = f"{short}{desc}"
 
     items = [
@@ -347,6 +374,7 @@ def forecast_routes(horizon: int = Query(30), limit: int = Query(20, ge=1, le=10
     return {
         "items": items,
         "horizon_min": horizon,
+        "target_hour_ist": hour,
         "preliminary": summary.get("preliminary", True),
         "note": summary.get("note"),
         "source_type": "predicted",
@@ -361,8 +389,8 @@ def anomalies(limit: int = Query(50, ge=1, le=200)) -> dict[str, Any]:
     if summary is None or not files:
         raise HTTPException(503, "Trained Model C or archived live positions are not available yet.")
 
-    model_path = _artifacts_root() / "model_c_anomaly" / summary["version"] / "model.joblib"
-    if not model_path.exists():
+    model_path = resolve_artifact_path("model_c_anomaly", summary.get("version"))
+    if model_path is None:
         raise HTTPException(503, "Model C artifact file missing.")
 
     detector: AnomalyDetector = load_artifact(model_path)

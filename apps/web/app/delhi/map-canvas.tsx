@@ -58,6 +58,7 @@ interface PlanLegShape {
   from_stop_name?: string;
   to_stop_name?: string;
   stops_count?: number;
+  est_fare_inr?: number;
   p10_s?: number;
   p50_s?: number;
   p90_s?: number;
@@ -73,6 +74,7 @@ interface SelectedPlanShape {
   id?: string;
   transfers?: number;
   walk_m?: number;
+  est_fare_inr?: number;
   p10_s?: number;
   p50_s?: number;
   p90_s?: number;
@@ -167,8 +169,15 @@ interface InspectedItem {
   stopId?: string;
   stopName?: string;
   routeId?: string;
+  vehicleId?: string;
   lat?: number;
   lon?: number;
+}
+
+interface MarkerInstance {
+  setLngLat: (lngLat: [number, number]) => MarkerInstance;
+  addTo: (map: MapInstance) => MarkerInstance;
+  remove: () => void;
 }
 
 interface MapFeatureEvent {
@@ -197,6 +206,7 @@ declare global {
     maplibregl?: {
       Map: new (opts: Record<string, unknown>) => MapInstance;
       NavigationControl: new (opts?: Record<string, unknown>) => unknown;
+      Marker: new (opts?: { element?: HTMLElement }) => MarkerInstance;
     };
   }
 }
@@ -499,6 +509,7 @@ export function DelhiAtlas({
   const selectedPlan = draft.selectedPlan as SelectedPlanShape | null;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapInstance | null>(null);
+  const trackMarkersRef = useRef<Record<string, { marker: MarkerInstance; el: HTMLButtonElement }>>({});
   const [modeFilter, setModeFilter] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
@@ -509,7 +520,16 @@ export function DelhiAtlas({
   const [trackedRoute, setTrackedRoute] = useState<TrackedRouteData | null>(null);
   const [selectedLiveBusId, setSelectedLiveBusId] = useState<string | null>(null);
   const [sideTab, setSideTab] = useState<'Trip steps' | 'Route tracker'>('Trip steps');
+  const [copiedTrack, setCopiedTrack] = useState(false);
   const [mapReady, setMapReady] = useState(false);
+
+  useEffect(() => {
+    const tr = new URLSearchParams(window.location.search).get('track')?.trim();
+    if (tr) {
+      setTrackedRouteId(tr);
+      setRouteQuery(tr.replace(/^(bus|metro):/i, ''));
+    }
+  }, []);
   const [mapError, setMapError] = useState(false);
   const [vehicles, setVehicles] = useState<LiveVehicle[]>([]);
   const [geo, setGeo] = useState<GeoCollection | null>(null);
@@ -735,6 +755,7 @@ export function DelhiAtlas({
               spd != null && Number.isFinite(spd)
                 ? `Moving at ~${spd.toFixed(1)} km/h${brg ? ` heading ${brg}` : ''}${spd < 6 ? ' (moving slowly)' : ''}. `
                 : '';
+            const coords = e.features?.[0]?.geometry?.coordinates;
             setSelected({
               kind: 'bus',
               title: `Live bus ${p.vehicle_id}`,
@@ -742,6 +763,9 @@ export function DelhiAtlas({
               detail: `${moveText}Last GPS report at ${timeStr} IST.`,
               source: 'Observed',
               routeId: p.route_id ? String(p.route_id) : undefined,
+              vehicleId: p.vehicle_id ? String(p.vehicle_id) : undefined,
+              lat: coords?.[1],
+              lon: coords?.[0],
             });
           });
 
@@ -804,6 +828,8 @@ export function DelhiAtlas({
       cancelled = true;
       if (fallbackTimer) window.clearTimeout(fallbackTimer);
       ro?.disconnect();
+      Object.values(trackMarkersRef.current).forEach((m) => m.marker.remove());
+      trackMarkersRef.current = {};
       mapRef.current?.remove();
       mapRef.current = null;
     };
@@ -1004,7 +1030,7 @@ export function DelhiAtlas({
         .catch(() => undefined);
     };
     loadTrack(true);
-    const timer = window.setInterval(() => loadTrack(false), 15000);
+    const timer = window.setInterval(() => loadTrack(false), 6000);
     return () => {
       active = false;
       window.clearInterval(timer);
@@ -1013,8 +1039,59 @@ export function DelhiAtlas({
 
   useEffect(() => {
     if (!mapReady || !mapRef.current) return;
-    mapRef.current.getSource('mosaic-track')?.setData(toTrackedGeoJson(trackedRoute));
-  }, [mapReady, trackedRoute]);
+    const map = mapRef.current;
+    map.getSource('mosaic-track')?.setData(toTrackedGeoJson(trackedRoute));
+
+    const ml = window.maplibregl;
+    const liveMap = new Map(vehicles.map((v) => [v.vehicle_id, v]));
+    const activeBuses = (trackedRoute?.live_buses ?? []).map((b) => {
+      const fresh = liveMap.get(b.vehicle_id);
+      return {
+        ...b,
+        lat: fresh?.lat ?? b.lat,
+        lon: fresh?.lon ?? b.lon,
+        speed_kmh: fresh?.speed_kmh ?? b.speed_kmh,
+      };
+    });
+
+    const keepIds = new Set(activeBuses.map((b) => b.vehicle_id));
+    for (const [vid, entry] of Object.entries(trackMarkersRef.current)) {
+      if (!keepIds.has(vid)) {
+        entry.marker.remove();
+        delete trackMarkersRef.current[vid];
+      }
+    }
+
+    if (!ml?.Marker) return;
+    for (const b of activeBuses) {
+      const isSel = b.vehicle_id === (selectedLiveBusId ?? activeBuses[0]?.vehicle_id);
+      const speedLabel = b.speed_kmh != null && b.speed_kmh > 0 ? ` · ${Math.round(b.speed_kmh)} km/h` : '';
+      const existing = trackMarkersRef.current[b.vehicle_id];
+      if (existing) {
+        existing.marker.setLngLat([b.lon, b.lat]);
+        existing.el.className = isSel ? 'live-bus-marker selected' : 'live-bus-marker';
+        const span = existing.el.querySelector('span');
+        if (span) span.textContent = `${b.vehicle_id}${speedLabel}`;
+      } else {
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.className = isSel ? 'live-bus-marker selected' : 'live-bus-marker';
+        el.setAttribute('aria-label', `Live bus ${b.vehicle_id}`);
+        el.innerHTML =
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<path d="M8 6v6"/><path d="M15 6v6"/><path d="M2 12h19.6"/><path d="M18 18h3s.5-1.7.8-2.8c.1-.4.2-.8.2-1.2 0-.4-.1-.8-.2-1.2l-1.4-5C20.1 6.8 19.1 6 18 6H4a2 2 0 0 0-2 2v10h3"/>' +
+          '<circle cx="7" cy="18" r="2"/><path d="M9 18h5"/><circle cx="16" cy="18" r="2"/></svg><span></span>';
+        const span = el.querySelector('span');
+        if (span) span.textContent = `${b.vehicle_id}${speedLabel}`;
+        el.onclick = () => {
+          setSelectedLiveBusId(b.vehicle_id);
+          map.flyTo({ center: [b.lon, b.lat], zoom: 14.4 });
+        };
+        const marker = new ml.Marker({ element: el }).setLngLat([b.lon, b.lat]).addTo(map);
+        trackMarkersRef.current[b.vehicle_id] = { marker, el };
+      }
+    }
+  }, [mapReady, trackedRoute, vehicles, selectedLiveBusId]);
 
   useEffect(() => {
     const q = searchQuery.trim();
@@ -1177,100 +1254,107 @@ export function DelhiAtlas({
           </div>
         </div>
 
-        {selected && (
-          <aside className="map-inspector" aria-label="Selected map item">
-            <div className="chip-row">
-              <SourceTag source={selected.source} />
-              <strong>{selected.title}</strong>
-              <button type="button" className="swap" aria-label="Close details" onClick={() => setSelected(null)}>
-                <X size={15} />
-              </button>
-            </div>
-            <small>{selected.subtitle}</small>
-            <p>{selected.detail}</p>
-            {selected.kind === 'stop' && selected.stopName && (
+        <div className="atlas-right-stack">
+          <details className="map-layers">
+            <summary>
+              <Layers size={16} /> Map layers
+            </summary>
+            {['Routes', 'Stops', 'Vehicles', 'Alerts'].map((layer) => (
+              <label key={layer}>
+                <input type="checkbox" checked={layers.includes(layer)} onChange={() => onToggleLayer(layer)} />
+                {layer}
+              </label>
+            ))}
+            <small>
+              Navy: Metro / trip · Blue: Bus · Yellow: Moving bus · Coral: Slow bus (&lt;6 km/h)
+              <br />
+              {lastFeedTs ? `Updated ${new Date(lastFeedTs).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })}` : 'Waiting for feed'}
+            </small>
+          </details>
+
+          {selected && (
+            <aside className="map-inspector" aria-label="Selected map item">
               <div className="chip-row">
-                <button
-                  type="button"
-                  className="v3-secondary"
-                  onClick={() => {
-                    update({
-                      from: selected.stopName!,
-                      fromId: selected.stopId || '',
-                      fromLatLon: selected.lat != null && selected.lon != null ? [selected.lat, selected.lon] : null,
-                    });
-                    router.push('/plan');
-                  }}
-                >
-                  Start trip here
-                </button>
-                <button
-                  type="button"
-                  className="v3-secondary"
-                  onClick={() => {
-                    update({
-                      to: selected.stopName!,
-                      toId: selected.stopId || '',
-                      toLatLon: selected.lat != null && selected.lon != null ? [selected.lat, selected.lon] : null,
-                    });
-                    router.push('/plan');
-                  }}
-                >
-                  End trip here
+                <SourceTag source={selected.source} />
+                <strong>{selected.title}</strong>
+                <button type="button" className="swap" aria-label="Close details" onClick={() => setSelected(null)}>
+                  <X size={15} />
                 </button>
               </div>
-            )}
-            {selected.kind === 'bus' && (
-              <div className="chip-row">
-                {selected.routeId && selected.routeId !== 'Unknown' && (
+              <small>{selected.subtitle}</small>
+              <p>{selected.detail}</p>
+              {selected.kind === 'stop' && selected.stopName && (
+                <div className="chip-row">
                   <button
                     type="button"
-                    className="v3-primary"
+                    className="v3-secondary"
                     onClick={() => {
-                      setTrackedRouteId(selected.routeId!);
-                      setRouteQuery(`Bus ${selected.routeId}`);
-                      setRouteDropdownOpen(false);
+                      update({
+                        from: selected.stopName!,
+                        fromId: selected.stopId || '',
+                        fromLatLon: selected.lat != null && selected.lon != null ? [selected.lat, selected.lon] : null,
+                      });
+                      router.push('/plan');
                     }}
                   >
-                    Track Bus {selected.routeId} live
+                    Start trip here
                   </button>
-                )}
-                <Link
-                  className="text-link"
-                  href={
-                    selected.routeId && selected.routeId !== 'Unknown'
-                      ? `/reliability?route=${encodeURIComponent(selected.routeId)}`
-                      : '/reliability'
-                  }
-                >
-                  Check reliability <ArrowRight size={14} />
+                  <button
+                    type="button"
+                    className="v3-secondary"
+                    onClick={() => {
+                      update({
+                        to: selected.stopName!,
+                        toId: selected.stopId || '',
+                        toLatLon: selected.lat != null && selected.lon != null ? [selected.lat, selected.lon] : null,
+                      });
+                      router.push('/plan');
+                    }}
+                  >
+                    End trip here
+                  </button>
+                </div>
+              )}
+              {selected.kind === 'bus' && (
+                <div className="chip-row">
+                  {selected.routeId && selected.routeId !== 'Unknown' && (
+                    <button
+                      type="button"
+                      className="v3-primary"
+                      onClick={() => {
+                        setTrackedRouteId(selected.routeId!);
+                        if (selected.vehicleId) setSelectedLiveBusId(selected.vehicleId);
+                        if (selected.lat != null && selected.lon != null) {
+                          mapRef.current?.flyTo({ center: [selected.lon, selected.lat], zoom: 14.0 });
+                        }
+                        setRouteQuery(`Bus ${selected.routeId}`);
+                        setRouteDropdownOpen(false);
+                        setSelected(null);
+                      }}
+                    >
+                      Track Bus {selected.routeId} live
+                    </button>
+                  )}
+                  <Link
+                    className="text-link"
+                    href={
+                      selected.routeId && selected.routeId !== 'Unknown'
+                        ? `/reliability?route=${encodeURIComponent(selected.routeId)}`
+                        : '/reliability'
+                    }
+                  >
+                    Check reliability <ArrowRight size={14} />
+                  </Link>
+                </div>
+              )}
+              {selected.kind === 'alert' && (
+                <Link className="text-link" href="/alerts">
+                  View closures &amp; alternatives <ArrowRight size={14} />
                 </Link>
-              </div>
-            )}
-            {selected.kind === 'alert' && (
-              <Link className="text-link" href="/alerts">
-                View closures &amp; alternatives <ArrowRight size={14} />
-              </Link>
-            )}
-          </aside>
-        )}
-
-        <details className="map-layers" open>
-          <summary>
-            <Layers size={16} /> Map layers
-          </summary>
-          {['Routes', 'Stops', 'Vehicles', 'Alerts'].map((layer) => (
-            <label key={layer}>
-              <input type="checkbox" checked={layers.includes(layer)} onChange={() => onToggleLayer(layer)} />
-              {layer}
-            </label>
-          ))}
-          <small>
-            Navy: Metro / trip · Blue: Bus · Yellow: Moving bus · Coral: Slow bus (&lt;6 km/h)
-            <br />
-            {lastFeedTs ? `Updated ${new Date(lastFeedTs).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })}` : 'Waiting for feed'}
-          </small>
-        </details>
+              )}
+            </aside>
+          )}
+        </div>
 
         <div className="atlas-tools">
           <span>
@@ -1301,6 +1385,7 @@ export function DelhiAtlas({
                 <small>
                   Usually {fmtMin(selectedPlan.p50_s)} (could take {fmtMin(selectedPlan.p10_s)}–{fmtMin(selectedPlan.p90_s)})
                   {selectedPlan.walk_m != null ? ` · ${Math.round(selectedPlan.walk_m)} m walk` : ''}
+                  {selectedPlan.est_fare_inr ? ` · ~₹${selectedPlan.est_fare_inr} est. fare` : ''}
                   {selectedPlan.overall_success_prob != null
                     ? ` · ${Math.round(selectedPlan.overall_success_prob * 100)}% safe connection`
                     : ''}
@@ -1321,6 +1406,7 @@ export function DelhiAtlas({
                   </p>
                   <small>
                     Usually {fmtMin(leg.p50_s)} ({fmtMin(leg.p10_s)}–{fmtMin(leg.p90_s)})
+                    {leg.est_fare_inr ? ` · ~₹${leg.est_fare_inr}` : ''}
                     {leg.accessibility_note ? ` · ${leg.accessibility_note}` : ''}
                   </small>
                   {leg.stops && leg.stops.length > 0 && (
@@ -1384,6 +1470,20 @@ export function DelhiAtlas({
               </div>
               {trackedRoute.long_name && <small>{trackedRoute.long_name}</small>}
               <p>{trackedRoute.live_note}</p>
+              <div className="chip-row">
+                <button
+                  type="button"
+                  className="v3-secondary"
+                  onClick={() => {
+                    const url = `${window.location.origin}/map?track=${encodeURIComponent(trackedRoute.route_id)}`;
+                    void navigator.clipboard?.writeText(url);
+                    setCopiedTrack(true);
+                    window.setTimeout(() => setCopiedTrack(false), 2000);
+                  }}
+                >
+                  {copiedTrack ? 'Route link copied!' : 'Copy share link'}
+                </button>
+              </div>
               <RouteProgressFigure
                 tracked={trackedRoute}
                 activeBusId={activeBus?.vehicle_id ?? null}

@@ -233,3 +233,8 @@ def test_step_free_planner_coordinates_accessibility_grid_and_continual(tmp_path
     with pytest.raises(ValueError):
         rollback_champion(art_dir)
 
+    # Verify fare estimation + late-night service warning
+    night = plan_journeys(net, origin_stop_id="bus:B1", dest_stop_id="metro:M2", depart_at="2026-11-26T23:30:00+05:30")
+    assert night["service_warning"] and "Late-night" in night["service_warning"]
+    assert night["itineraries"][0]["est_fare_inr"] >= 10
+

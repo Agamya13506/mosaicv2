@@ -38,6 +38,7 @@ interface PlanLeg {
   from_stop_name: string;
   to_stop_name: string;
   stops_count: number;
+  est_fare_inr?: number;
   coordinates?: [number, number][];
   stops?: Array<{ stop_id: string; stop_name: string; lat: number; lon: number }>;
   step_free_lifts?: boolean | null;
@@ -55,12 +56,45 @@ interface PlannedItinerary {
   legs: PlanLeg[];
   transfers: number;
   walk_m: number;
+  est_fare_inr?: number;
   p10_s: number;
   p50_s: number;
   p90_s: number;
   overall_success_prob: number;
   why_ranked: string;
   assumptions: string[];
+}
+
+interface SavedCommute {
+  id: string;
+  label: string;
+  from: string;
+  to: string;
+  fromId: string;
+  toId: string;
+  fromLatLon: [number, number] | null;
+  toLatLon: [number, number] | null;
+  preset: string;
+}
+
+interface RiderReportItem {
+  id: string;
+  category: string;
+  label: string;
+  target: string;
+  note: string;
+  minutes_left: number;
+}
+
+const SAVED_KEY = 'mosaic_saved_commutes_v1';
+
+function readSavedCommutes(): SavedCommute[] {
+  try {
+    const raw = localStorage.getItem(SAVED_KEY);
+    return raw ? (JSON.parse(raw) as SavedCommute[]) : [];
+  } catch {
+    return [];
+  }
 }
 
 interface AlertItem {
@@ -76,17 +110,26 @@ interface AlertItem {
 }
 
 export function LiveMap() {
+  const router = useRouter();
+  const { update } = useJourney();
   const [horizon, setHorizon] = useState('30 min');
+  const [peakTime, setPeakTime] = useState('Now');
   const [layers, setLayers] = useState(['Routes', 'Stops', 'Vehicles', 'Alerts']);
   const [forecasts, setForecasts] = useState<ForecastRouteItem[]>([]);
   const [fcNote, setFcNote] = useState<string | null>(null);
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
+  const [savedCommutes, setSavedCommutes] = useState<SavedCommute[]>([]);
 
   const horizonNum = horizon.startsWith('15') ? 15 : horizon.startsWith('60') ? 60 : 30;
+  const hourParam = peakTime === '9 AM' ? '&hour=9' : peakTime === '2 PM' ? '&hour=14' : peakTime === '6 PM' ? '&hour=18' : '';
+
+  useEffect(() => {
+    setSavedCommutes(readSavedCommutes());
+  }, []);
 
   useEffect(() => {
     const ctrl = new AbortController();
-    fetch(`${API_BASE}/forecast/routes?horizon=${horizonNum}&limit=4`, { signal: ctrl.signal })
+    fetch(`${API_BASE}/forecast/routes?horizon=${horizonNum}&limit=4${hourParam}`, { signal: ctrl.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (d?.items) {
@@ -96,7 +139,7 @@ export function LiveMap() {
       })
       .catch(() => undefined);
     return () => ctrl.abort();
-  }, [horizonNum]);
+  }, [horizonNum, hourParam]);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -121,9 +164,38 @@ export function LiveMap() {
           setLayers((old) => (old.includes(layer) ? old.filter((x) => x !== layer) : [...old, layer]))
         }
       />
+      {savedCommutes.length > 0 && (
+        <div className="page-intro">
+          <strong>Your saved commutes:</strong>{' '}
+          <div className="saved-pill-row">
+            {savedCommutes.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                className="bus-pill"
+                onClick={() => {
+                  update({
+                    from: c.from,
+                    to: c.to,
+                    fromId: c.fromId,
+                    toId: c.toId,
+                    fromLatLon: c.fromLatLon,
+                    toLatLon: c.toLatLon,
+                    preset: c.preset,
+                  });
+                  router.push(`/plan?from=${encodeURIComponent(c.from)}&to=${encodeURIComponent(c.to)}&preset=${encodeURIComponent(c.preset)}`);
+                }}
+              >
+                {c.label} <ArrowRight size={13} />
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="v3-columns">
         <Panel title="Expected travel times ahead">
           <Tabs label="Forecast window" options={['15 min', '30 min', '60 min']} value={horizon} change={setHorizon} />
+          <Tabs label="Time of day" options={['Now', '9 AM', '2 PM', '6 PM']} value={peakTime} change={setPeakTime} />
           {forecasts.length ? (
             <>
               {fcNote && <small>{fcNote}</small>}
@@ -247,22 +319,29 @@ export function Planner() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [searched, setSearched] = useState(false);
+  const [serviceWarning, setServiceWarning] = useState<string | null>(null);
   const [itineraries, setItineraries] = useState<PlannedItinerary[]>([]);
   const [removed, setRemoved] = useState<Array<{ route_id: string; reason: string }>>([]);
   const [activeClosures, setActiveClosures] = useState<Array<{ title: string; alert_type: string; notice_text: string }>>([]);
+  const [savedCommutes, setSavedCommutes] = useState<SavedCommute[]>([]);
+  const [copiedPlan, setCopiedPlan] = useState(false);
 
-  async function findJourneys() {
+  async function findJourneys(override?: { from?: string; to?: string; preset?: string }) {
+    const qFrom = (override?.from ?? draft.from).trim();
+    const qTo = (override?.to ?? draft.to).trim();
+    const qPreset = override?.preset ?? draft.preset;
+    if (!qFrom || !qTo) return;
     setLoading(true);
     setError(null);
     setSearched(true);
     try {
-      let fromId = draft.fromId;
-      let toId = draft.toId;
-      let fromLL = draft.fromLatLon;
-      let toLL = draft.toLatLon;
+      let fromId = override ? '' : draft.fromId;
+      let toId = override ? '' : draft.toId;
+      let fromLL = override ? null : draft.fromLatLon;
+      let toLL = override ? null : draft.toLatLon;
 
-      if (!fromId && !fromLL && draft.from.trim()) {
-        const res = await fetch(`${API_BASE}/stops/search?q=${encodeURIComponent(draft.from.trim())}&limit=1`);
+      if (!fromId && !fromLL && qFrom) {
+        const res = await fetch(`${API_BASE}/stops/search?q=${encodeURIComponent(qFrom)}&limit=1`);
         const data = await res.json();
         const hit = data.items?.[0];
         if (hit) {
@@ -270,8 +349,8 @@ export function Planner() {
           if (hit.mode !== 'place') fromId = `${hit.mode}:${hit.stop_id}`;
         }
       }
-      if (!toId && !toLL && draft.to.trim()) {
-        const res = await fetch(`${API_BASE}/stops/search?q=${encodeURIComponent(draft.to.trim())}&limit=1`);
+      if (!toId && !toLL && qTo) {
+        const res = await fetch(`${API_BASE}/stops/search?q=${encodeURIComponent(qTo)}&limit=1`);
         const data = await res.json();
         const hit = data.items?.[0];
         if (hit) {
@@ -289,7 +368,7 @@ export function Planner() {
           origin_latlon: fromLL,
           dest_latlon: toLL,
           depart_at: draft.departure || null,
-          preset: draft.preset,
+          preset: qPreset,
           step_free: stepFree,
         }),
       });
@@ -299,6 +378,7 @@ export function Planner() {
       setItineraries(found);
       setRemoved(data.removed_due_to_closures || []);
       setActiveClosures(data.active_closures || []);
+      setServiceWarning(data.service_warning || null);
       if (!found.length) {
         setError(data.message || 'No direct or up to 2-transfer bus/Metro route was found between those two places. Try picking a nearby main road or Metro station.');
       }
@@ -308,6 +388,46 @@ export function Planner() {
     } finally {
       setLoading(false);
     }
+  }
+
+  useEffect(() => {
+    setSavedCommutes(readSavedCommutes());
+    const params = new URLSearchParams(window.location.search);
+    const pFrom = params.get('from')?.trim();
+    const pTo = params.get('to')?.trim();
+    const pPreset = params.get('preset')?.trim();
+    if (pFrom && pTo) {
+      update({ from: pFrom, to: pTo, fromId: '', toId: '', fromLatLon: null, toLatLon: null, ...(pPreset ? { preset: pPreset } : {}) });
+      void findJourneys({ from: pFrom, to: pTo, preset: pPreset || undefined });
+    }
+  }, []);
+
+  function saveCurrentCommute() {
+    if (!draft.from.trim() || !draft.to.trim()) return;
+    const item: SavedCommute = {
+      id: `${Date.now()}`,
+      label: `${draft.from.trim().slice(0, 18)} → ${draft.to.trim().slice(0, 18)}`,
+      from: draft.from.trim(),
+      to: draft.to.trim(),
+      fromId: draft.fromId,
+      toId: draft.toId,
+      fromLatLon: draft.fromLatLon,
+      toLatLon: draft.toLatLon,
+      preset: draft.preset,
+    };
+    const next = [item, ...savedCommutes.filter((c) => c.label !== item.label)].slice(0, 5);
+    setSavedCommutes(next);
+    try {
+      localStorage.setItem(SAVED_KEY, JSON.stringify(next));
+    } catch {}
+  }
+
+  function removeSaved(id: string) {
+    const next = savedCommutes.filter((c) => c.id !== id);
+    setSavedCommutes(next);
+    try {
+      localStorage.setItem(SAVED_KEY, JSON.stringify(next));
+    } catch {}
   }
 
   return (
@@ -368,14 +488,54 @@ export function Planner() {
             <input type="checkbox" checked={stepFree} onChange={(e) => setStepFree(e.target.checked)} />
             Prefer step-free Metro stations with lifts
           </label>
-          <button
-            className="v3-primary"
-            type="button"
-            disabled={loading || !draft.from.trim() || !draft.to.trim()}
-            onClick={findJourneys}
-          >
-            {loading ? 'Finding routes…' : 'Find journeys'} <ArrowRight size={15} />
-          </button>
+          <div className="chip-row">
+            <button
+              className="v3-primary"
+              type="button"
+              disabled={loading || !draft.from.trim() || !draft.to.trim()}
+              onClick={() => void findJourneys()}
+            >
+              {loading ? 'Finding routes…' : 'Find journeys'} <ArrowRight size={15} />
+            </button>
+            <button
+              className="v3-secondary"
+              type="button"
+              disabled={!draft.from.trim() || !draft.to.trim()}
+              onClick={saveCurrentCommute}
+            >
+              Save commute
+            </button>
+          </div>
+          {savedCommutes.length > 0 && (
+            <div className="saved-pill-row">
+              {savedCommutes.map((c) => (
+                <span key={c.id} className="chip-row">
+                  <button
+                    type="button"
+                    className="bus-pill"
+                    onClick={() => {
+                      update({
+                        from: c.from,
+                        to: c.to,
+                        fromId: c.fromId,
+                        toId: c.toId,
+                        fromLatLon: c.fromLatLon,
+                        toLatLon: c.toLatLon,
+                        preset: c.preset,
+                      });
+                      void findJourneys({ from: c.from, to: c.to, preset: c.preset });
+                    }}
+                  >
+                    {c.label}
+                  </button>
+                  <button type="button" className="swap" aria-label={`Remove ${c.label}`} onClick={() => removeSaved(c.id)}>
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+          {serviceWarning && <p className="notice-banner">{serviceWarning}</p>}
           {error && <Unavailable>{error}</Unavailable>}
           {activeClosures.length > 0 && (
             <details open>
@@ -422,6 +582,7 @@ export function Planner() {
                     <strong>
                       {it.legs.map((l) => (l.mode === 'walk' ? `Walk ${l.route_name}` : `${l.mode === 'metro' ? 'Metro' : 'Bus'} ${l.route_name}`)).join(' → ')}
                     </strong>
+                    {it.est_fare_inr ? <span className="fare-pill">~₹{it.est_fare_inr} est.</span> : null}
                     <SourceTag source={it.legs.some((l) => l.live_data) ? 'Predicted' : 'Scheduled'} />
                   </div>
                   <UncertaintyBar
@@ -456,6 +617,18 @@ export function Planner() {
                       }}
                     >
                       Step-by-step <ArrowRight size={14} />
+                    </button>
+                    <button
+                      className="v3-secondary"
+                      type="button"
+                      onClick={() => {
+                        const url = `${window.location.origin}/plan?from=${encodeURIComponent(draft.from)}&to=${encodeURIComponent(draft.to)}&preset=${encodeURIComponent(draft.preset)}`;
+                        void navigator.clipboard?.writeText(url);
+                        setCopiedPlan(true);
+                        window.setTimeout(() => setCopiedPlan(false), 2000);
+                      }}
+                    >
+                      {copiedPlan ? 'Link copied!' : 'Copy link'}
                     </button>
                   </div>
                 </div>
@@ -525,6 +698,9 @@ export function Itinerary() {
                 source="Estimated"
                 value={`${Math.round(plan.overall_success_prob * 100)}%`}
               />
+              {plan.est_fare_inr ? (
+                <Metric title="Approximate total fare" source="Estimated" value={`~₹${plan.est_fare_inr}`} />
+              ) : null}
               <Link className="v3-secondary" href="/map">
                 Draw this journey on the live map <ArrowRight size={14} />
               </Link>
@@ -551,6 +727,11 @@ export function Itinerary() {
 export function Alerts() {
   const [period, setPeriod] = useState('Active');
   const [items, setItems] = useState<AlertItem[]>([]);
+  const [reports, setReports] = useState<RiderReportItem[]>([]);
+  const [repCategory, setRepCategory] = useState<'crowded_bus' | 'ac_issue' | 'stop_blocked' | 'heavy_traffic'>('crowded_bus');
+  const [repTarget, setRepTarget] = useState('');
+  const [repNote, setRepNote] = useState('');
+  const [repMsg, setRepMsg] = useState<string | null>(null);
   const [sourceUrl, setSourceUrl] = useState('');
   const [noticeTime, setNoticeTime] = useState('');
   const [entityId, setEntityId] = useState('');
@@ -570,9 +751,40 @@ export function Alerts() {
     }
   }
 
+  async function refreshReports() {
+    try {
+      const r = await fetch(`${API_BASE}/reports`);
+      if (r.ok) {
+        const d = await r.json();
+        setReports(d.items || []);
+      }
+    } catch {}
+  }
+
   useEffect(() => {
     void refreshAlerts(period === 'Active' ? 'active' : 'resolved');
+    void refreshReports();
   }, [period]);
+
+  async function submitRiderReport(e: React.FormEvent) {
+    e.preventDefault();
+    if (!repTarget.trim()) return;
+    setRepMsg(null);
+    try {
+      const r = await fetch(`${API_BASE}/reports`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ category: repCategory, target: repTarget.trim(), note: repNote.trim() }),
+      });
+      if (!r.ok) throw new Error('Failed');
+      setRepTarget('');
+      setRepNote('');
+      setRepMsg('Shared! Visible for 45 minutes as an unverified rider note.');
+      await refreshReports();
+    } catch {
+      setRepMsg('Could not submit rider note right now.');
+    }
+  }
 
   async function submitNotice(e: React.FormEvent) {
     e.preventDefault();
@@ -651,6 +863,54 @@ export function Alerts() {
           <Link href="/plan" className="text-link">
             Open trip planner <ArrowRight size={15} />
           </Link>
+        </Panel>
+
+        <Panel title="Quick rider notes (unverified · 45 min)">
+          <p><small>Quick updates from commuters (crowded bus, broken AC, gate blocked). Automatically expire after 45 minutes and stay separate from official closures.</small></p>
+          <form onSubmit={submitRiderReport}>
+            <div className="bus-pill-row">
+              {([
+                ['crowded_bus', 'Bus crowded'],
+                ['ac_issue', 'AC not working'],
+                ['stop_blocked', 'Stop / gate blocked'],
+                ['heavy_traffic', 'Heavy road traffic'],
+              ] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className="bus-pill"
+                  aria-pressed={repCategory === key}
+                  onClick={() => setRepCategory(key)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <label>
+              Bus route or stop name (e.g. Bus 295 or Rajiv Chowk)
+              <input required value={repTarget} onChange={(e) => setRepTarget(e.target.value)} placeholder="Bus 295, ITO, Kashmere Gate..." />
+            </label>
+            <label>
+              Optional note
+              <input value={repNote} onChange={(e) => setRepNote(e.target.value)} placeholder="Long queue at gate 3..." />
+            </label>
+            <button className="v3-primary" type="submit">Share rider note</button>
+          </form>
+          {repMsg && <p role="status">{repMsg}</p>}
+          {reports.length > 0 && (
+            <div className="capsule-list">
+              {reports.map((rep) => (
+                <div key={rep.id} className="capsule-row">
+                  <div className="chip-row">
+                    <strong>{rep.label} · {rep.target}</strong>
+                    <SourceTag source="Observed" />
+                    <small>Unverified · {rep.minutes_left}m left</small>
+                  </div>
+                  {rep.note && <p>{rep.note}</p>}
+                </div>
+              ))}
+            </div>
+          )}
         </Panel>
 
         <Panel title="Report an official closure">

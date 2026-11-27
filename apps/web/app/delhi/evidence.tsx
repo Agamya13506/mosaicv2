@@ -55,16 +55,20 @@ export function Models() {
   const segments = registry?.models.model_b_segment_stats;
   const signals = registry?.models.model_c_anomaly;
 
-  async function runModelAction(endpoint: '/models/retrain' | '/models/rollback') {
+  async function runModelAction(endpoint: '/models/retrain' | '/models/rollback' | '/models/auto-schedule', payload?: unknown) {
     setActionBusy(true);
     setActionMsg(null);
     try {
-      const res = await fetch(EVIDENCE_API + endpoint, { method: 'POST' });
+      const res = await fetch(EVIDENCE_API + endpoint, {
+        method: 'POST',
+        headers: payload ? { 'Content-Type': 'application/json' } : undefined,
+        body: payload ? JSON.stringify(payload) : undefined,
+      });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
         setActionMsg(body.detail || 'Could not complete update.');
       } else {
-        setActionMsg(body.reason || 'Model check completed.');
+        setActionMsg(body.reason || (body.enabled != null ? `Automatic 02:00 IST retraining ${body.enabled ? 'enabled' : 'disabled'}.` : 'Model check completed.'));
         retry();
         hist.retry();
       }
@@ -97,6 +101,15 @@ export function Models() {
       <Panel title="Slowdown detector"><Metric title="Bus reports checked" value={signals?.total_rows} source="Observed" /><Metric title="Unusual slowdowns flagged" value={signals?.flagged_rows} source="Predicted" /><p>Flags highlight behaviour consistent with a disruption until confirmed by a person.</p></Panel>
       <Panel title="Automatic updates &amp; rollback">
         <p><small>Storage: {hist.data?.postgis_configured ? 'PostgreSQL + PostGIS' : 'Local SQLite'} · Active version: {hist.data?.active?.version ?? registry.version}</small></p>
+        <label className="step-free-toggle">
+          <input
+            type="checkbox"
+            checked={Boolean(hist.data?.auto_retrain?.enabled)}
+            disabled={actionBusy}
+            onChange={(e) => void runModelAction('/models/auto-schedule', { enabled: e.target.checked })}
+          />
+          Auto-retrain daily at {hist.data?.auto_retrain?.schedule_ist ?? '02:00'} IST
+        </label>
         <div className="chip-row">
           <button type="button" className="v3-primary" disabled={actionBusy} onClick={() => void runModelAction('/models/retrain')}>
             {actionBusy ? 'Checking…' : 'Check & retrain model'}

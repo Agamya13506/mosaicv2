@@ -76,6 +76,11 @@ export const anomalySchema = z.object({
 export const modelHistorySchema = z.object({
   active: z.object({ version: z.string(), previous_version: z.string().nullish(), service_days: count }).nullish(),
   postgis_configured: z.boolean().optional(),
+  auto_retrain: z.object({
+    enabled: z.boolean(),
+    schedule_ist: z.string().optional(),
+    last_auto_run_date: z.string().nullish(),
+  }).optional(),
   items: z.array(z.object({
     timestamp_utc: z.string(),
     action: z.string().optional(),

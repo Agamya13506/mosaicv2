@@ -8,4 +8,4 @@ COPY ml/mosaic_ml ml/mosaic_ml
 COPY apps/api/app apps/api/app
 COPY apps/collector/mosaic_collector apps/collector/mosaic_collector
 ENV PYTHONPATH=/srv/mosaic/apps/api:/srv/mosaic/ml:/srv/mosaic/apps/collector
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

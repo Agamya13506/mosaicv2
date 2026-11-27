@@ -1,6 +1,6 @@
-# Model Card: model_a_arrival (`v_20261126T183558Z`)
+# Model Card: model_a_arrival (`v_20261127T062515Z`)
 
-**Generated:** 2026-11-26T18:35:58.094254+00:00
+**Generated:** 2026-11-27T06:25:15.527988+00:00
 **Training source policy:** `observed` real Delhi transit records only (PRD v3.1 Rule 3)
 
 ## Data Window & Counts

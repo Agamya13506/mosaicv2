@@ -360,6 +360,30 @@ def plan_journeys(
     raw_candidates: list[dict[str, Any]] = []
     removed_closures: list[dict[str, str]] = []
 
+    def _estimate_fare_inr(mode: str, dist_m: float, stops_count: int) -> int:
+        if mode == "walk":
+            return 0
+        if mode == "metro":
+            if dist_m <= 2000:
+                return 10
+            if dist_m <= 5000:
+                return 20
+            if dist_m <= 12000:
+                return 30
+            if dist_m <= 21000:
+                return 40
+            if dist_m <= 32000:
+                return 50
+            return 60
+        # Delhi DTC/Cluster bus slab (INR 10 - 25)
+        if dist_m <= 4000 and stops_count <= 5:
+            return 10
+        if dist_m <= 8000:
+            return 15
+        if dist_m <= 14000:
+            return 20
+        return 25
+
     def _walk_leg(from_name: str, to_name: str, pt_a: list[float], pt_b: list[float], dist_m: float) -> dict[str, Any]:
         walk_sec = round(dist_m / WALK_SPEED_MPS, 1)
         return {
@@ -372,6 +396,7 @@ def plan_journeys(
             "to_stop_name": to_name,
             "stops_count": 0,
             "walk_m": round(dist_m, 1),
+            "est_fare_inr": 0,
             "coordinates": [pt_a, pt_b],
             "stops": [],
             "step_free_lifts": None,
@@ -437,6 +462,7 @@ def plan_journeys(
         acc_from = net.station_lifts.get(from_name.strip().lower()) if meta["mode"] == "metro" else None
         acc_to = net.station_lifts.get(to_name.strip().lower()) if meta["mode"] == "metro" else None
         has_lifts = bool((acc_from and acc_from["has_lift"]) and (acc_to and acc_to["has_lift"])) if meta["mode"] == "metro" else None
+        dist_m = sum(net.segment_len_m.get((rid, u, v), 450.0) for u, v in zip(sub_stops[:-1], sub_stops[1:]))
         leg_obj = {
             "mode": meta["mode"],
             "route_id": rid,
@@ -446,6 +472,7 @@ def plan_journeys(
             "to_stop_id": to_s,
             "to_stop_name": to_name,
             "stops_count": len(sub_stops),
+            "est_fare_inr": _estimate_fare_inr(meta["mode"], dist_m, len(sub_stops)),
             "coordinates": coords,
             "stops": stop_pts,
             "step_free_lifts": has_lifts,
@@ -670,6 +697,7 @@ def plan_journeys(
             score = c["p50_s"] + 1.5 * spread + (1.0 - c["overall_success_prob"]) * 900.0 + c["transfers"] * 180.0 + c["soft_penalty"] + step_free_penalty
         c["score"] = round(score, 2)
         c["id"] = f"itin_{idx + 1}"
+        c["est_fare_inr"] = sum(int(l.get("est_fare_inr", 0)) for l in c["legs"])
         c["arrival_p10_iso"] = (depart_ts + pd.Timedelta(seconds=c["p10_s"])).isoformat()
         c["arrival_p50_iso"] = (depart_ts + pd.Timedelta(seconds=c["p50_s"])).isoformat()
         c["arrival_p90_iso"] = (depart_ts + pd.Timedelta(seconds=c["p90_s"])).isoformat()
@@ -692,9 +720,17 @@ def plan_journeys(
         }
 
     ranked.sort(key=lambda x: x["score"])
+    h_ist, m_ist = depart_ts.hour, depart_ts.minute
+    service_warning = (
+        "Late-night / early-morning departure (Delhi time): DMRC Metro typically runs ~05:30 AM – 11:15 PM IST "
+        "and many bus routes run at reduced intervals. Double-check last train or bus timings before leaving."
+        if (h_ist >= 23 or h_ist < 5 or (h_ist == 22 and m_ist >= 30) or (h_ist == 5 and m_ist < 30))
+        else None
+    )
     return {
         "preset": preset,
         "depart_at": depart_ts.isoformat(),
+        "service_warning": service_warning,
         "itineraries": ranked[:max_candidates],
         "removed_due_to_closures": removed_closures[:10],
         "provenance": {"source_type": "estimated", "source_id": "mosaic_raptor_rerank_v1"},
