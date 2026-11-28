@@ -253,6 +253,7 @@ class PlanRequest(BaseModel):
     depart_at: str | None = None
     preset: Literal["Fastest", "Most reliable", "Least walking"] = "Most reliable"
     step_free: bool = False
+    travel_mode: Literal["public", "personal", "mixed"] = "public"
 
 
 @full_router.post("/plan")
@@ -270,6 +271,7 @@ def plan_route(req: PlanRequest) -> dict[str, Any]:
         depart_at=req.depart_at,
         preset=req.preset,
         step_free=req.step_free,
+        travel_mode=req.travel_mode,
         arrival_bundle=bundle,
         banned_stops=banned_s,
         banned_routes=banned_r,

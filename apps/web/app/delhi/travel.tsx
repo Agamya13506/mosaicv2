@@ -56,6 +56,8 @@ interface PlannedItinerary {
   legs: PlanLeg[];
   transfers: number;
   walk_m: number;
+  drive_km?: number;
+  mode_badge?: string;
   est_fare_inr?: number;
   p10_s: number;
   p50_s: number;
@@ -64,6 +66,19 @@ interface PlannedItinerary {
   why_ranked: string;
   assumptions: string[];
 }
+
+function legModeLabel(mode: string): string {
+  if (mode === 'walk') return 'Walk';
+  if (mode === 'drive') return 'Drive';
+  if (mode === 'metro') return 'Metro';
+  return 'Bus';
+}
+
+const TRAVEL_MODE_LABELS = {
+  public: 'Public transit',
+  personal: 'Personal vehicle',
+  mixed: 'Vehicle + Transit',
+} as const;
 
 interface SavedCommute {
   id: string;
@@ -315,6 +330,7 @@ function StopAutocomplete({
 export function Planner() {
   const router = useRouter();
   const { draft, update } = useJourney();
+  const [travelMode, setTravelMode] = useState<'public' | 'personal' | 'mixed'>('public');
   const [stepFree, setStepFree] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -369,6 +385,7 @@ export function Planner() {
           dest_latlon: toLL,
           depart_at: draft.departure || null,
           preset: qPreset,
+          travel_mode: travelMode,
           step_free: stepFree,
         }),
       });
@@ -479,15 +496,25 @@ export function Planner() {
             />
           </label>
           <Tabs
+            label="How are you traveling?"
+            options={['Public transit', 'Personal vehicle', 'Vehicle + Transit']}
+            value={TRAVEL_MODE_LABELS[travelMode]}
+            change={(label) =>
+              setTravelMode(label === 'Personal vehicle' ? 'personal' : label === 'Vehicle + Transit' ? 'mixed' : 'public')
+            }
+          />
+          <Tabs
             label="What matters most"
             options={['Fastest', 'Most reliable', 'Least walking']}
             value={draft.preset}
             change={(preset) => update({ preset })}
           />
-          <label className="step-free-toggle">
-            <input type="checkbox" checked={stepFree} onChange={(e) => setStepFree(e.target.checked)} />
-            Prefer step-free Metro stations with lifts
-          </label>
+          {travelMode !== 'personal' && (
+            <label className="step-free-toggle">
+              <input type="checkbox" checked={stepFree} onChange={(e) => setStepFree(e.target.checked)} />
+              Prefer step-free Metro stations with lifts
+            </label>
+          )}
           <div className="chip-row">
             <button
               className="v3-primary"
@@ -579,11 +606,20 @@ export function Planner() {
                         <Sparkles size={13} /> Best match
                       </span>
                     )}
+                    {it.mode_badge ? <span className="fare-pill">{it.mode_badge}</span> : null}
                     <strong>
-                      {it.legs.map((l) => (l.mode === 'walk' ? `Walk ${l.route_name}` : `${l.mode === 'metro' ? 'Metro' : 'Bus'} ${l.route_name}`)).join(' → ')}
+                      {it.legs.map((l) => `${legModeLabel(l.mode)} ${l.route_name}`).join(' → ')}
                     </strong>
                     {it.est_fare_inr ? <span className="fare-pill">~₹{it.est_fare_inr} est.</span> : null}
-                    <SourceTag source={it.legs.some((l) => l.live_data) ? 'Predicted' : 'Scheduled'} />
+                    <SourceTag
+                      source={
+                        it.legs.some((l) => l.live_data)
+                          ? 'Predicted'
+                          : it.legs.every((l) => l.mode === 'drive' || l.mode === 'walk')
+                            ? 'Estimated'
+                            : 'Scheduled'
+                      }
+                    />
                   </div>
                   <UncertaintyBar
                     p10={it.p10_s / 60}
@@ -669,10 +705,12 @@ export function Itinerary() {
                 <div key={i} className="leg-item">
                   <div className="chip-row">
                     <strong>
-                      Step {i + 1}: {leg.mode === 'walk' ? 'Walk' : leg.mode === 'metro' ? 'Metro' : 'Bus'} {leg.route_name}
+                      Step {i + 1}: {legModeLabel(leg.mode)} {leg.route_name}
                     </strong>
-                    <SourceTag source={leg.live_data ? 'Predicted' : leg.mode === 'walk' ? 'Estimated' : 'Scheduled'} />
-                    {leg.scheduled_only && leg.mode !== 'walk' && <small>Timetable only</small>}
+                    <SourceTag
+                      source={leg.live_data ? 'Predicted' : leg.mode === 'walk' || leg.mode === 'drive' ? 'Estimated' : 'Scheduled'}
+                    />
+                    {leg.scheduled_only && leg.mode !== 'walk' && leg.mode !== 'drive' && <small>Timetable only</small>}
                   </div>
                   <p>
                     {leg.from_stop_name} → {leg.to_stop_name}

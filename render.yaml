@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: mosaic-api
+    runtime: docker
+    plan: starter
+    dockerfilePath: apps/api/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/v1/health
+    disk:
+      name: mosaic-persistent-storage
+      mountPath: /var/data/mosaic
+      sizeGB: 10
+    envVars:
+      - key: MOSAIC_DATA_DIR
+        value: /var/data/mosaic/data
+      - key: ARTIFACTS_DIR
+        value: /var/data/mosaic/artifacts
+      - key: MOSAIC_DB
+        value: /var/data/mosaic/mosaic.db
+      - key: MOSAIC_ENABLE_COLLECTOR
+        value: "true"
+      - key: CORS_ORIGINS
+        value: http://localhost:3000
+      - key: OTD_API_KEY
+        sync: false
+      - key: MOSAIC_ADMIN_TOKEN
+        generateValue: true

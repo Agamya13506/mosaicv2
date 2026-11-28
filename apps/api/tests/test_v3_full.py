@@ -184,3 +184,18 @@ def test_v3_full_planner_alerts_scenarios_advisory_evaluation(tmp_path: Path, mo
     sched = client.post("/api/v1/models/auto-schedule", json={"enabled": True}).json()
     assert sched["enabled"] is True
 
+    # Personal vehicle & mixed (Park & Ride) trip planning modes
+    personal = client.post(
+        "/api/v1/plan",
+        json={"origin_latlon": [28.610, 77.200], "dest_latlon": [28.630, 77.220], "travel_mode": "personal"},
+    ).json()
+    assert personal["itineraries"]
+    assert personal["itineraries"][0]["legs"][0]["mode"] == "drive"
+
+    mixed = client.post(
+        "/api/v1/plan",
+        json={"origin_latlon": [28.590, 77.185], "dest_stop_id": "bus:S3", "travel_mode": "mixed"},
+    ).json()
+    assert mixed["itineraries"]
+
+

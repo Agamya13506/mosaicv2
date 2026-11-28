@@ -320,16 +320,96 @@ def plan_journeys(
     banned_routes: set[str] | None = None,
     penalized_routes: set[str] | None = None,
     step_free: bool = False,
+    travel_mode: str = "public",
     max_candidates: int = 8,
 ) -> dict[str, Any]:
-    """Generate and rank multimodal (bus + metro + walk) itineraries (§9.1–§9.3)."""
+    """Generate and rank multimodal (bus + metro + walk + personal/park-and-ride) itineraries (§9.1–§9.3)."""
     banned_s = banned_stops or set()
     banned_r = banned_routes or set()
     soft_r = penalized_routes or set()
+    mode_choice = travel_mode if travel_mode in {"public", "personal", "mixed"} else "public"
     depart_ts = pd.Timestamp(depart_at, tz="Asia/Kolkata") if depart_at else pd.Timestamp.now(tz="Asia/Kolkata")
     if depart_ts.tzinfo is None:
         depart_ts = depart_ts.tz_localize("Asia/Kolkata")
     depart_utc = depart_ts.tz_convert("UTC")
+
+    orig_pt: tuple[float, float] | None = (
+        (float(origin_latlon[0]), float(origin_latlon[1]))
+        if origin_latlon
+        else (
+            (net.stop_coords[origin_stop_id][0], net.stop_coords[origin_stop_id][1])
+            if origin_stop_id and origin_stop_id in net.stop_coords
+            else None
+        )
+    )
+    dest_pt: tuple[float, float] | None = (
+        (float(dest_latlon[0]), float(dest_latlon[1]))
+        if dest_latlon
+        else (
+            (net.stop_coords[dest_stop_id][0], net.stop_coords[dest_stop_id][1])
+            if dest_stop_id and dest_stop_id in net.stop_coords
+            else None
+        )
+    )
+    orig_label = net.stop_coords[origin_stop_id][2] if origin_stop_id and origin_stop_id in net.stop_coords else "Starting point"
+    dest_label = net.stop_coords[dest_stop_id][2] if dest_stop_id and dest_stop_id in net.stop_coords else "Destination"
+
+    def _build_drive_leg(
+        from_name: str,
+        to_name: str,
+        lat1: float,
+        lon1: float,
+        lat2: float,
+        lon2: float,
+        *,
+        parking_s: float = 180.0,
+        is_park_and_ride: bool = False,
+    ) -> dict[str, Any]:
+        straight_m = float(haversine_meters(lat1, lon1, lat2, lon2))
+        road_m = max(400.0, straight_m * 1.28)
+        h = depart_ts.hour
+        if (7 <= h <= 10) or (17 <= h <= 20):
+            v_med, v_fast, v_slow = 20.0, 26.5, 14.5
+        elif 11 <= h <= 16:
+            v_med, v_fast, v_slow = 25.0, 31.5, 19.0
+        else:
+            v_med, v_fast, v_slow = 31.0, 38.0, 25.0
+        drive_p50 = road_m / (v_med / 3.6) + parking_s
+        drive_p10 = road_m / (v_fast / 3.6) + parking_s * 0.7
+        drive_p90 = road_m / (v_slow / 3.6) + parking_s * 1.35
+        km = round(road_m / 1000.0, 1)
+        # Interpolate intermediate coordinates so the animated map loop glides smoothly along the drive leg
+        pts = [
+            [round(lon1 + (lon2 - lon1) * (k / 5.0), 5), round(lat1 + (lat2 - lat1) * (k / 5.0), 5)]
+            for k in range(6)
+        ]
+        fare_inr = round(max(20.0, km * 8.0 + (30.0 if is_park_and_ride else 0.0)))
+        return {
+            "mode": "drive",
+            "route_id": "drive",
+            "route_name": f"{'Drive to Metro/Hub' if is_park_and_ride else 'Personal vehicle'} ({km} km)",
+            "from_stop_id": "drive_start",
+            "from_stop_name": from_name,
+            "to_stop_id": "drive_end",
+            "to_stop_name": to_name,
+            "stops_count": 0,
+            "drive_km": km,
+            "est_fare_inr": int(fare_inr),
+            "coordinates": pts,
+            "stops": [],
+            "step_free_lifts": True,
+            "accessibility_note": (
+                f"Includes ~{round(parking_s / 60)} min Metro station parking/entry buffer"
+                if is_park_and_ride
+                else f"Includes ~{round(parking_s / 60)} min parking buffer (approx. arterial road route)"
+            ),
+            "p10_s": round(drive_p10, 1),
+            "p50_s": round(drive_p50, 1),
+            "p90_s": round(drive_p90, 1),
+            "live_data": False,
+            "scheduled_only": True,
+            "source_type": "estimated",
+        }
 
     orig_candidates: list[tuple[str, float]] = []
     if origin_stop_id and origin_stop_id in net.stop_coords:
@@ -347,12 +427,21 @@ def plan_journeys(
     elif dest_latlon:
         dest_candidates = _nearest_stops(net, dest_latlon[0], dest_latlon[1])
 
-    if not orig_candidates or not dest_candidates:
+    if mode_choice == "public" and (not orig_candidates or not dest_candidates):
         return {
             "itineraries": [],
             "removed_due_to_closures": [],
             "preset": preset,
+            "travel_mode": mode_choice,
             "message": "Origin or destination stop could not be resolved on the Delhi transit network.",
+        }
+    if mode_choice in {"personal", "mixed"} and (orig_pt is None or dest_pt is None):
+        return {
+            "itineraries": [],
+            "removed_due_to_closures": [],
+            "preset": preset,
+            "travel_mode": mode_choice,
+            "message": "Select an origin and destination address or stop to calculate a route.",
         }
 
     dest_set = {s for s, _ in dest_candidates}
@@ -490,8 +579,100 @@ def plan_journeys(
         }
         return leg_obj, p10, p50, p90
 
+    # 0) Personal vehicle route (for mode='personal' or as benchmark inside mode='mixed')
+    if mode_choice in {"personal", "mixed"} and orig_pt is not None and dest_pt is not None:
+        d_leg = _build_drive_leg(orig_label, dest_label, orig_pt[0], orig_pt[1], dest_pt[0], dest_pt[1], parking_s=180.0, is_park_and_ride=False)
+        raw_candidates.append(
+            {
+                "legs": [d_leg],
+                "transfers": 0,
+                "walk_m": 0.0,
+                "walk_s": 0.0,
+                "wait_s": 0.0,
+                "p10_s": d_leg["p10_s"],
+                "p50_s": d_leg["p50_s"],
+                "p90_s": d_leg["p90_s"],
+                "transfer_probabilities": [],
+                "overall_success_prob": 0.92,
+                "soft_penalty": 0.0,
+                "mode_badge": "Personal vehicle (direct)",
+            }
+        )
+
+    # M) Mixed Mode (Park & Ride: personal vehicle to optimal Metro/transit hub + transit to destination)
+    if mode_choice == "mixed" and orig_pt is not None and dest_candidates:
+        sids = list(net.stop_coords.keys())
+        lats = np.array([net.stop_coords[s][0] for s in sids], dtype=float)
+        lons = np.array([net.stop_coords[s][1] for s in sids], dtype=float)
+        dists = haversine_meters(orig_pt[0], orig_pt[1], lats, lons)
+        order = np.argsort(dists)
+        hub_candidates: list[tuple[str, float]] = []
+        bus_hubs = 0
+        for idx in order:
+            d_m = float(dists[idx])
+            if d_m < 600.0 or d_m > 12000.0:
+                continue
+            sid = sids[idx]
+            if sid in banned_s:
+                continue
+            if sid.startswith("metro:"):
+                hub_candidates.append((sid, d_m))
+            elif bus_hubs < 4:
+                hub_candidates.append((sid, d_m))
+                bus_hubs += 1
+            if len(hub_candidates) >= 14:
+                break
+
+        for h_stop, h_dist_m in hub_candidates:
+            h_lat, h_lon, h_name, _ = net.stop_coords[h_stop]
+            d_leg = _build_drive_leg(
+                orig_label,
+                h_name,
+                orig_pt[0],
+                orig_pt[1],
+                h_lat,
+                h_lon,
+                parking_s=240.0,
+                is_park_and_ride=True,
+            )
+            # Direct transit from Park & Ride station to destination
+            for rid in sorted(net.stop_routes.get(h_stop, []), key=lambda r: 0 if r.startswith("metro:") else 1):
+                seq = net.route_stops.get(rid, [])
+                if h_stop not in seq:
+                    continue
+                i = seq.index(h_stop)
+                for d_stop in dest_set:
+                    if d_stop in seq[i + 1 :]:
+                        j = seq.index(d_stop)
+                        sub = seq[i : j + 1]
+                        if rid in banned_r or any(s in banned_s for s in sub):
+                            removed_closures.append({"route_id": rid, "reason": "Park & Ride leg excluded by closure override."})
+                            continue
+                        wait_s = min(600.0, net.route_headway_s.get(rid, 360.0 if rid.startswith("metro:") else 600.0) / 2.0)
+                        t_leg, l10, l50, l90 = _build_leg(rid, sub, depart_utc + pd.Timedelta(seconds=d_leg["p50_s"] + wait_s))
+                        d_walk_m = dest_walk_map.get(d_stop, 0.0)
+                        d_walk_s = round(d_walk_m / WALK_SPEED_MPS, 1)
+                        legs_list = [d_leg] + _assemble_legs([t_leg], h_stop, 0.0, [], d_stop, d_walk_m)
+                        raw_candidates.append(
+                            {
+                                "legs": legs_list,
+                                "transfers": 1,
+                                "walk_m": round(d_walk_m, 1),
+                                "walk_s": d_walk_s,
+                                "wait_s": round(wait_s, 1),
+                                "p10_s": round(d_leg["p10_s"] + d_walk_s + wait_s + l10, 1),
+                                "p50_s": round(d_leg["p50_s"] + d_walk_s + wait_s + l50, 1),
+                                "p90_s": round(d_leg["p90_s"] + d_walk_s + wait_s + l90, 1),
+                                "transfer_probabilities": [0.95 if rid.startswith("metro:") else 0.88],
+                                "overall_success_prob": 0.95 if rid.startswith("metro:") else 0.88,
+                                "soft_penalty": 300.0 if rid in soft_r else 0.0,
+                                "mode_badge": f"Park & Ride via {h_name}",
+                            }
+                        )
+
     # 1) Direct 0-transfer candidates across origin & dest stop neighborhoods
-    for o_stop, o_walk_m in orig_candidates[:6]:
+    if mode_choice in {"public", "mixed"}:
+      for o_stop, o_walk_m in orig_candidates[:6]:
         for rid in net.stop_routes.get(o_stop, []):
             seq = net.route_stops.get(rid, [])
             if o_stop not in seq:
@@ -526,7 +707,7 @@ def plan_journeys(
                     )
 
     # 2) 1-transfer candidates (bus->bus, bus->metro, metro->bus, metro->metro)
-    if len(raw_candidates) < max_candidates:
+    if mode_choice in {"public", "mixed"} and len(raw_candidates) < max_candidates:
         for o_stop, o_walk_m in orig_candidates[:8]:
             for r1 in sorted(net.stop_routes.get(o_stop, []), key=lambda r: 0 if r.startswith("metro:") else 1)[:25]:
                 seq1 = net.route_stops.get(r1, [])
@@ -592,7 +773,7 @@ def plan_journeys(
                     break
 
     # 3) 2-transfer fallback when 0/1-transfer returned few itineraries (e.g. Metro->Metro->Metro or Bus->Metro->Bus)
-    if len(raw_candidates) < 2:
+    if mode_choice in {"public", "mixed"} and len(raw_candidates) < 2:
         # Build quick hub routes reachable from destination
         dest_reaching: list[tuple[str, str, str, float]] = []
         for d_stop, d_walk_m in dest_candidates[:3]:
@@ -707,13 +888,23 @@ def plan_journeys(
             f"transfer reliability {round(c['overall_success_prob']*100, 1)}%, "
             f"walk {round(c['walk_m'])} m."
         )
-        c["assumptions"] = [
+        assumptions = [
             "Transfer probabilities assume independent leg arrival-time errors (1,000 Monte Carlo draws).",
             "Metro legs and uncovered bus legs use published schedule times ('Scheduled only').",
         ]
+        if any(l["mode"] == "drive" for l in c["legs"]):
+            assumptions.append(
+                "Personal vehicle legs estimate point-to-point road time from time-of-day Delhi arterial speeds plus a 3–4 min parking buffer (approx. road factor 1.28x)."
+            )
+        c["assumptions"] = assumptions
+        arr_source = (
+            "predicted"
+            if any(l["live_data"] for l in c["legs"])
+            else ("estimated" if all(l["mode"] in {"drive", "walk"} for l in c["legs"]) else "scheduled")
+        )
         c["provenance"] = {
             "arrival_range": ProvenanceLabel(
-                "predicted" if any(l["live_data"] for l in c["legs"]) else "scheduled",
+                arr_source,
                 "mosaic_planner_v1",
             ).source_type,
             "transfer_prob": ProvenanceLabel("estimated", "monte_carlo_1000").source_type,
@@ -729,6 +920,7 @@ def plan_journeys(
     )
     return {
         "preset": preset,
+        "travel_mode": mode_choice,
         "depart_at": depart_ts.isoformat(),
         "service_warning": service_warning,
         "itineraries": ranked[:max_candidates],

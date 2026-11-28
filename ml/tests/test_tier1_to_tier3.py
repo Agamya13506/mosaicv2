@@ -238,3 +238,35 @@ def test_step_free_planner_coordinates_accessibility_grid_and_continual(tmp_path
     assert night["service_warning"] and "Late-night" in night["service_warning"]
     assert night["itineraries"][0]["est_fare_inr"] >= 10
 
+
+def test_personal_vehicle_and_mixed_park_and_ride(tmp_path: Path) -> None:
+    _build_tiny_processed_gtfs(tmp_path)
+    net = load_planner_network(tmp_path)
+
+    personal = plan_journeys(
+        net,
+        origin_latlon=(28.609, 77.199),
+        dest_latlon=(28.635, 77.225),
+        travel_mode="personal",
+    )
+    assert personal["provenance"]["source_type"] == "estimated"
+    assert personal["itineraries"]
+    best_personal = personal["itineraries"][0]
+    assert best_personal["mode_badge"] == "Personal vehicle (direct)"
+    assert best_personal["legs"][0]["mode"] == "drive"
+    assert len(best_personal["legs"][0]["coordinates"]) >= 2
+    assert best_personal["est_fare_inr"] > 0
+
+    mixed = plan_journeys(
+        net,
+        origin_latlon=(28.595, 77.185),
+        dest_stop_id="metro:M2",
+        travel_mode="mixed",
+    )
+    assert mixed["itineraries"]
+    park_and_ride = [it for it in mixed["itineraries"] if str(it.get("mode_badge", "")).startswith("Park & Ride")]
+    assert park_and_ride
+    modes = {leg["mode"] for leg in park_and_ride[0]["legs"]}
+    assert {"drive", "metro"} <= modes
+
+

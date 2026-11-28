@@ -293,7 +293,9 @@ function TripTravelFigure({ plan }: { plan: SelectedPlanShape }) {
       label:
         leg.mode === 'walk'
           ? `Walk ${leg.route_name || ''}`.trim()
-          : `${leg.mode === 'metro' ? 'M' : 'B'} ${leg.route_name || ''}`.trim(),
+          : leg.mode === 'drive'
+            ? `Drive ${leg.route_name || ''}`.trim()
+            : `${leg.mode === 'metro' ? 'M' : 'B'} ${leg.route_name || ''}`.trim(),
       dur: fmtMin(leg.p50_s),
     });
     cursor = nextX;
@@ -314,7 +316,15 @@ function TripTravelFigure({ plan }: { plan: SelectedPlanShape }) {
               y1={36}
               x2={s.x2}
               y2={36}
-              stroke={s.mode === 'metro' ? '#223548' : s.mode === 'walk' ? '#7DA7D9' : '#4A7BB8'}
+              stroke={
+                s.mode === 'metro'
+                  ? '#223548'
+                  : s.mode === 'drive'
+                    ? '#D9822B'
+                    : s.mode === 'walk'
+                      ? '#7DA7D9'
+                      : '#4A7BB8'
+              }
               strokeWidth={s.mode === 'walk' ? 4 : 6}
               strokeDasharray={s.mode === 'walk' ? '5 4' : undefined}
               strokeLinecap="round"
@@ -625,7 +635,11 @@ export function DelhiAtlas({
             type: 'line',
             source: 'mosaic-plan',
             filter: ['==', ['get', 'kind'], 'leg'],
-            paint: { 'line-color': '#223548', 'line-width': 5.2, 'line-opacity': 0.98 },
+            paint: {
+              'line-color': ['case', ['==', ['get', 'mode'], 'drive'], '#D9822B', '#223548'],
+              'line-width': 5.2,
+              'line-opacity': 0.98,
+            },
           });
           map.addLayer({
             id: 'plan-stops',
@@ -1396,9 +1410,25 @@ export function DelhiAtlas({
                 <div key={i} className={i === 0 ? 'step-card active' : 'step-card'}>
                   <div className="chip-row">
                     <strong>
-                      Step {i + 1}: {leg.mode === 'walk' ? 'Walk' : leg.mode === 'metro' ? 'Metro' : 'Bus'} {leg.route_name}
+                      Step {i + 1}:{' '}
+                      {leg.mode === 'walk'
+                        ? 'Walk'
+                        : leg.mode === 'drive'
+                          ? 'Personal vehicle'
+                          : leg.mode === 'metro'
+                            ? 'Metro'
+                            : 'Bus'}{' '}
+                      {leg.route_name}
                     </strong>
-                    <SourceTag source={leg.live_data ? 'Predicted' : leg.mode === 'walk' ? 'Estimated' : 'Scheduled'} />
+                    <SourceTag
+                      source={
+                        leg.live_data
+                          ? 'Predicted'
+                          : leg.mode === 'walk' || leg.mode === 'drive'
+                            ? 'Estimated'
+                            : 'Scheduled'
+                      }
+                    />
                   </div>
                   <p>
                     {leg.from_stop_name} → {leg.to_stop_name}
