@@ -400,8 +400,13 @@ export function Planner() {
         setError(data.message || 'No direct or up to 2-transfer bus/Metro route was found between those two places. Try picking a nearby main road or Metro station.');
       }
       if (found[0]) update({ selectedPlan: found[0] });
-    } catch {
-      setError('Could not reach the trip planner right now. Make sure the API server is running.');
+    } catch (err) {
+      const isNetworkErr = err instanceof TypeError && /fetch|network|failed/i.test(String(err));
+      setError(
+        isNetworkErr
+          ? 'Connection to the trip planner timed out. Check your internet connection and try again.'
+          : 'Could not plan this journey right now. The route engine may be warming up — please try again in a moment.'
+      );
     } finally {
       setLoading(false);
     }

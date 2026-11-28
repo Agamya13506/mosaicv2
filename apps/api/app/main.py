@@ -31,8 +31,20 @@ for origin in tuple(origins):
         port = f":{url.port}" if url.port else ""
         origins.update(f"{url.scheme}://{host}{port}" for host in ("localhost", "127.0.0.1", "[::1]"))
 
-app.add_middleware(CORSMiddleware, allow_origins=sorted(origins),
-                   allow_methods=["GET", "POST"], allow_headers=["Content-Type", "X-Admin-Token"])
+# Allow all Vercel preview deployments (mosaicv2-<hash>-agamya-singh-chauhans-projects.vercel.app)
+# so friends who open a preview link don't hit CORS errors. The Vercel same-origin proxy means the
+# browser never calls this API directly in production, but tunnels and local dev do — so we still
+# need CORS to allow them. The regex is intentionally scoped to *.vercel.app to avoid being too broad.
+origin_regex = os.getenv(
+    "CORS_ORIGIN_REGEX",
+    r"https://mosaicv2[\w-]*\.vercel\.app"
+)
+
+app.add_middleware(CORSMiddleware,
+                   allow_origins=sorted(origins),
+                   allow_origin_regex=origin_regex,
+                   allow_methods=["GET", "POST"],
+                   allow_headers=["Content-Type", "X-Admin-Token"])
 DB = os.getenv("MOSAIC_DB", "./mosaic.db")
 
 def connect():
