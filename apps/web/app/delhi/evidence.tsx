@@ -9,7 +9,7 @@ import { useEvidence, statusSchema, registrySchema, reliabilitySchema, anomalySc
 const EVIDENCE_API = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1').replace(/\/$/, '');
 
 function RequestState({ failed, hasData, retry }: { failed: boolean; hasData: boolean; retry: () => void }) {
-  if (failed) return <div role="status"><Unavailable>{hasData ? 'Refresh failed. Showing the last saved response.' : 'Service is currently offline.'}</Unavailable><button className="v3-secondary" onClick={retry}>Retry</button></div>;
+  if (failed) return <div role="status"><Unavailable>{hasData ? 'Could not refresh — showing the last available data.' : 'This section is not available right now. Please try again shortly.'}</Unavailable><button className="v3-secondary" onClick={retry}>Try again</button></div>;
   return hasData ? null : <p role="status">Loading live records…</p>;
 }
 
@@ -98,7 +98,7 @@ export function Models() {
         <Metric title="Trips arriving inside expected range" value={arrival?.interval_coverage_80pct == null ? null : (arrival.interval_coverage_80pct * 100).toFixed(1) + '%'} source="Estimated" />
       </Panel>
       <Panel title="Road segment database"><Metric title="Road segments measured" value={segments?.segments} source="Estimated" /><Metric title="Bus routes covered" value={segments?.routes_covered} source="Estimated" /></Panel>
-      <Panel title="Slowdown detector"><Metric title="Bus reports checked" value={signals?.total_rows} source="Observed" /><Metric title="Unusual slowdowns flagged" value={signals?.flagged_rows} source="Predicted" /><p>Flags highlight behaviour consistent with a disruption until confirmed by a person.</p></Panel>
+      <Panel title="Delay detector"><Metric title="Bus trips checked" value={signals?.total_rows} source="Observed" /><Metric title="Possible delays flagged" value={signals?.flagged_rows} source="Predicted" /><p>Our system flags buses that look unusually slow or stopped. A person reviews and confirms each one.</p></Panel>
       <Panel title="Automatic updates &amp; rollback">
         <p><small>Storage: {hist.data?.postgis_configured ? 'PostgreSQL + PostGIS' : 'Local SQLite'} · Active version: {hist.data?.active?.version ?? registry.version}</small></p>
         <label className="step-free-toggle">
@@ -183,9 +183,9 @@ export function Reliability() {
     </Panel><Panel title="Recent slowdown warnings">
         <RequestState failed={failed} hasData={!!data} retry={retry} />
         {data && <>{data.preliminary && <p><small>Early detector (based on today’s live bus data)</small></p>}
-          {data.items.length ? <><p>These warnings show behaviour consistent with a disruption.</p>
+          {data.items.length ? <><p>These buses were moving unusually slowly or weren't updating — our system flagged them as possible delays.</p>
             {data.items.map((item, i) => <div className="lineage-step" key={item.entity_id + '-' + i}><strong>Bus {item.entity_id}</strong> <SourceTag source="Predicted" />
-              <p>{item.triggered_rules.map(rule => rule.replaceAll('_', ' ')).join(', ') || 'Unusual speed or spacing'}</p>
+              <p>{item.triggered_rules.map(rule => rule.replaceAll(/_/g, ' ')).join(', ') || 'Moving slower than usual'}</p>
               <time>{new Date(item.observed_at).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })}</time> <SourceTag source="Observed" /></div>)}</> :
             <p>No unusual slowdowns detected right now.</p>}</>}
       </Panel></div>

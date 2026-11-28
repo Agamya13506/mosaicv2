@@ -856,7 +856,7 @@ export function DelhiAtlas({
             setSelected({
               kind: 'alert',
               title: String(p.title || 'Network notice'),
-              subtitle: p.verification === 'inferred' ? 'Possible disruption (automatic check)' : 'Verified closure notice',
+              subtitle: p.verification === 'inferred' ? 'Our system flagged a possible delay here' : 'Confirmed closure or service notice',
               detail: String(p.notice_text || 'Check the Alerts screen for details and alternate journeys.'),
               source: p.verification === 'inferred' ? 'Predicted' : 'Observed',
             });
@@ -1349,7 +1349,7 @@ export function DelhiAtlas({
             <div className="chip-row map-dock-summary">
               <SourceTag source="Observed" />
               <small>
-                {vehicles.length} live buses · {alerts.length} alert(s) · {streamStatus === 'live' ? 'Live' : 'Snapshot'}
+                {vehicles.length} live buses · {alerts.length} {alerts.length === 1 ? 'alert' : 'alerts'} · {streamStatus === 'live' ? 'Live' : 'Last saved'}
               </small>
             </div>
           ) : (
@@ -1359,7 +1359,7 @@ export function DelhiAtlas({
               <div className="chip-row">
                 <SourceTag source="Observed" />
                 <small>
-                  {vehicles.length} live buses · {alerts.length} alert(s) · {streamStatus === 'live' ? 'Live' : 'Snapshot'}
+                  {vehicles.length} live buses · {alerts.length} {alerts.length === 1 ? 'alert' : 'alerts'} · {streamStatus === 'live' ? 'Live' : 'Last saved'}
                 </small>
               </div>
               <Tabs label="Transit mode filter" options={['All', 'Metro', 'Bus']} value={modeFilter} change={setModeFilter} />

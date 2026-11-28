@@ -881,7 +881,7 @@ export function Alerts() {
                 <div className="chip-row">
                   <strong>{a.title}</strong>
                   <SourceTag source={a.source_type === 'observed' ? 'Observed' : 'Predicted'} />
-                  <small>{a.verification === 'inferred' ? 'possible disruption' : 'confirmed notice'}</small>
+                  <small>{a.verification === 'inferred' ? 'flagged by our system' : 'confirmed by our team'}</small>
                 </div>
                 <p>{a.notice_text}</p>
                 {a.verification === 'manual' && a.status === 'active' && (
@@ -893,7 +893,7 @@ export function Alerts() {
             ))
           ) : (
             <Unavailable>
-              {period === 'Active' ? 'No active closures or disruption warnings right now.' : 'No past notices saved.'}
+              {period === 'Active' ? 'No delays or closures reported right now. Routes are running normally.' : 'No past notices on record.'}
             </Unavailable>
           )}
           <details>
