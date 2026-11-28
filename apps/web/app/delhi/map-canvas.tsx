@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowRight, Bus, Layers, MapPin, Navigation, Route, X } from 'lucide-react';
+import { ArrowRight, Bus, ChevronDown, ChevronUp, Layers, MapPin, Navigation, Route, X } from 'lucide-react';
 import { SourceTag, Tabs } from './parts';
 import { useJourney } from './shell';
 
@@ -575,8 +575,12 @@ export function DelhiAtlas({
   const [sideTab, setSideTab] = useState<'Trip steps' | 'Route tracker'>('Trip steps');
   const [copiedTrack, setCopiedTrack] = useState(false);
   const [mapReady, setMapReady] = useState(false);
+  const [dockCollapsed, setDockCollapsed] = useState(false);
 
   useEffect(() => {
+    if (window.matchMedia('(max-width: 780px)').matches) {
+      setDockCollapsed(true);
+    }
     const tr = new URLSearchParams(window.location.search).get('track')?.trim();
     if (tr) {
       setTrackedRouteId(tr);
@@ -1318,116 +1322,146 @@ export function DelhiAtlas({
           </div>
         </div>
 
-        <div className="map-dock">
-          <span className="kicker">
-            <MapPin size={14} /> Delhi Network
-          </span>
-          <h2>Delhi</h2>
-          <p>Search a stop or pick a bus route / Metro line below to track it live with next-stop estimates.</p>
-          <div className="chip-row">
-            <SourceTag source="Observed" />
-            <small>
-              {vehicles.length} live buses · {alerts.length} alert(s) · {streamStatus === 'live' ? 'Live' : 'Snapshot'}
-            </small>
+        <div className={dockCollapsed ? 'map-dock collapsed' : 'map-dock'}>
+          <div className="map-dock-header">
+            <span className="kicker">
+              <MapPin size={14} /> Delhi Network
+            </span>
+            <button
+              type="button"
+              className="map-dock-toggle"
+              aria-expanded={!dockCollapsed}
+              aria-label={dockCollapsed ? 'Expand Delhi search and tracking panel' : 'Retract Delhi search and tracking panel'}
+              onClick={() => setDockCollapsed((v) => !v)}
+            >
+              {dockCollapsed ? (
+                <>
+                  Search &amp; track <ChevronDown size={15} />
+                </>
+              ) : (
+                <>
+                  Hide <ChevronUp size={15} />
+                </>
+              )}
+            </button>
           </div>
-          <Tabs label="Transit mode filter" options={['All', 'Metro', 'Bus']} value={modeFilter} change={setModeFilter} />
-          <div className="map-search">
-            <input
-              type="search"
-              value={searchQuery}
-              placeholder="Jump to a stop, Metro station, or area…"
-              aria-label="Quick map search"
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-            {searchHits.length > 0 && (
-              <ul className="suggest-list" role="listbox" aria-label="Map jump results">
-                {searchHits.map((h) => (
-                  <li key={`${h.mode}:${h.stop_id}`}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        mapRef.current?.flyTo({ center: [h.lon, h.lat], zoom: 14.2 });
-                        setSelected({
-                          kind: 'stop',
-                          title: h.stop_name,
-                          subtitle: h.mode === 'metro' ? 'Delhi Metro station' : h.mode === 'place' ? 'Delhi neighborhood / landmark' : 'Delhi bus stop',
-                          detail: 'Centered on the map. Use this spot as your journey start or destination.',
-                          source: 'Scheduled',
-                          stopId: h.mode === 'place' ? undefined : `${h.mode}:${h.stop_id}`,
-                          stopName: h.stop_name,
-                          lat: h.lat,
-                          lon: h.lon,
-                        });
-                        setSearchHits([]);
-                        setSearchQuery(h.stop_name);
-                      }}
-                    >
-                      <span>{h.stop_name}</span>
-                      <small>{h.mode === 'place' ? 'area' : h.mode}</small>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-          <div className="map-search">
-            <input
-              type="search"
-              value={routeQuery}
-              placeholder="Track bus # or Metro line (e.g. 295, Yellow)…"
-              aria-label="Select route number or public transport line"
-              onFocus={() => setRouteDropdownOpen(true)}
-              onChange={(e) => {
-                setRouteDropdownOpen(true);
-                setRouteQuery(e.target.value);
-              }}
-            />
-            {routeDropdownOpen && routeHits.length > 0 && (
-              <ul className="suggest-list" role="listbox" aria-label="Route and line results">
-                {routeHits.map((r) => (
-                  <li key={r.route_id}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTrackedRouteId(r.route_id);
-                        setRouteQuery(`${r.mode === 'metro' ? 'Metro' : 'Bus'} ${r.short_name}`);
-                        setRouteDropdownOpen(false);
-                      }}
-                    >
-                      <span>
-                        {r.mode === 'metro' ? `Metro ${r.short_name}` : `Bus ${r.short_name}`}
-                        {r.long_name ? ` · ${r.long_name.slice(0, 26)}` : ''}
-                      </span>
-                      <small>{r.live_buses > 0 ? `${r.live_buses} live` : `${r.stop_count} stops`}</small>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-          <div className="chip-row">
-            <Link className="v3-primary" href="/plan">
-              Plan a journey <ArrowRight size={16} />
-            </Link>
-            {trackedRoute && (
-              <button
-                type="button"
-                className="v3-secondary"
-                onClick={() => {
-                  setTrackedRouteId(null);
-                  setTrackedRoute(null);
-                  setRouteQuery('');
-                }}
-              >
-                Stop tracking
-              </button>
-            )}
-            {selectedPlan?.legs?.length ? (
-              <button type="button" className="v3-secondary" onClick={() => update({ selectedPlan: null })}>
-                Hide trip
-              </button>
-            ) : null}
-          </div>
+          {dockCollapsed ? (
+            <div className="chip-row map-dock-summary">
+              <SourceTag source="Observed" />
+              <small>
+                {vehicles.length} live buses · {alerts.length} alert(s) · {streamStatus === 'live' ? 'Live' : 'Snapshot'}
+              </small>
+            </div>
+          ) : (
+            <>
+              <h2>Delhi</h2>
+              <p>Search a stop or pick a bus route / Metro line below to track it live with next-stop estimates.</p>
+              <div className="chip-row">
+                <SourceTag source="Observed" />
+                <small>
+                  {vehicles.length} live buses · {alerts.length} alert(s) · {streamStatus === 'live' ? 'Live' : 'Snapshot'}
+                </small>
+              </div>
+              <Tabs label="Transit mode filter" options={['All', 'Metro', 'Bus']} value={modeFilter} change={setModeFilter} />
+              <div className="map-search">
+                <input
+                  type="search"
+                  value={searchQuery}
+                  placeholder="Jump to a stop, Metro station, or area…"
+                  aria-label="Quick map search"
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+                {searchHits.length > 0 && (
+                  <ul className="suggest-list" role="listbox" aria-label="Map jump results">
+                    {searchHits.map((h) => (
+                      <li key={`${h.mode}:${h.stop_id}`}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            mapRef.current?.flyTo({ center: [h.lon, h.lat], zoom: 14.2 });
+                            setSelected({
+                              kind: 'stop',
+                              title: h.stop_name,
+                              subtitle: h.mode === 'metro' ? 'Delhi Metro station' : h.mode === 'place' ? 'Delhi neighborhood / landmark' : 'Delhi bus stop',
+                              detail: 'Centered on the map. Use this spot as your journey start or destination.',
+                              source: 'Scheduled',
+                              stopId: h.mode === 'place' ? undefined : `${h.mode}:${h.stop_id}`,
+                              stopName: h.stop_name,
+                              lat: h.lat,
+                              lon: h.lon,
+                            });
+                            setSearchHits([]);
+                            setSearchQuery(h.stop_name);
+                          }}
+                        >
+                          <span>{h.stop_name}</span>
+                          <small>{h.mode === 'place' ? 'area' : h.mode}</small>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <div className="map-search">
+                <input
+                  type="search"
+                  value={routeQuery}
+                  placeholder="Track bus # or Metro line (e.g. 295, Yellow)…"
+                  aria-label="Select route number or public transport line"
+                  onFocus={() => setRouteDropdownOpen(true)}
+                  onChange={(e) => {
+                    setRouteDropdownOpen(true);
+                    setRouteQuery(e.target.value);
+                  }}
+                />
+                {routeDropdownOpen && routeHits.length > 0 && (
+                  <ul className="suggest-list" role="listbox" aria-label="Route and line results">
+                    {routeHits.map((r) => (
+                      <li key={r.route_id}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTrackedRouteId(r.route_id);
+                            setRouteQuery(`${r.mode === 'metro' ? 'Metro' : 'Bus'} ${r.short_name}`);
+                            setRouteDropdownOpen(false);
+                          }}
+                        >
+                          <span>
+                            {r.mode === 'metro' ? `Metro ${r.short_name}` : `Bus ${r.short_name}`}
+                            {r.long_name ? ` · ${r.long_name.slice(0, 26)}` : ''}
+                          </span>
+                          <small>{r.live_buses > 0 ? `${r.live_buses} live` : `${r.stop_count} stops`}</small>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <div className="chip-row">
+                <Link className="v3-primary" href="/plan">
+                  Plan a journey <ArrowRight size={16} />
+                </Link>
+                {trackedRoute && (
+                  <button
+                    type="button"
+                    className="v3-secondary"
+                    onClick={() => {
+                      setTrackedRouteId(null);
+                      setTrackedRoute(null);
+                      setRouteQuery('');
+                    }}
+                  >
+                    Stop tracking
+                  </button>
+                )}
+                {selectedPlan?.legs?.length ? (
+                  <button type="button" className="v3-secondary" onClick={() => update({ selectedPlan: null })}>
+                    Hide trip
+                  </button>
+                ) : null}
+              </div>
+            </>
+          )}
         </div>
       </section>
 
