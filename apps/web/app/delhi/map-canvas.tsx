@@ -268,24 +268,33 @@ function toPlanGeoJson(plan: SelectedPlanShape | null | undefined) {
   return { type: 'FeatureCollection', features };
 }
 
+function legModeColor(mode: string): string {
+  if (mode === 'metro') return '#223548';
+  if (mode === 'drive') return '#D9822B';
+  if (mode === 'walk') return '#7DA7D9';
+  return '#4A7BB8';
+}
+
 function TripTravelFigure({ plan }: { plan: SelectedPlanShape }) {
   const legs = plan.legs ?? [];
   if (!legs.length) return null;
-  const totalS = Math.max(60, legs.reduce((acc, l) => acc + (l.p50_s || 180), 0));
-  const width = 310;
-  const left = 18;
-  const right = width - 18;
+  const totalS = Math.max(1, legs.reduce((acc, l) => acc + (l.p50_s || 180), 0));
+  const width = 320;
+  const left = 14;
+  const right = width - 14;
   const span = right - left;
+  const minSeg = Math.min(24, span / Math.max(1, legs.length));
+  const flexSpan = Math.max(0, span - minSeg * legs.length);
   let cursor = left;
 
   const nodes: Array<{ x: number; label: string; kind: 'start' | 'xfer' | 'end' }> = [
-    { x: left, label: (legs[0].from_stop_name || 'Start').slice(0, 14), kind: 'start' },
+    { x: left, label: legs[0].from_stop_name || 'Start', kind: 'start' },
   ];
   const segments: Array<{ x1: number; x2: number; mode: string; label: string; dur: string }> = [];
 
   legs.forEach((leg, i) => {
-    const segW = Math.max(46, ((leg.p50_s || 180) / totalS) * span);
-    const nextX = i === legs.length - 1 ? right : Math.min(right - 36, cursor + segW);
+    const segW = i === legs.length - 1 ? right - cursor : minSeg + ((leg.p50_s || 180) / totalS) * flexSpan;
+    const nextX = i === legs.length - 1 ? right : cursor + segW;
     segments.push({
       x1: cursor,
       x2: nextX,
@@ -301,61 +310,70 @@ function TripTravelFigure({ plan }: { plan: SelectedPlanShape }) {
     cursor = nextX;
     nodes.push({
       x: cursor,
-      label: (leg.to_stop_name || 'End').slice(0, 14),
+      label: leg.to_stop_name || (i === legs.length - 1 ? 'End' : `Stop ${i + 1}`),
       kind: i === legs.length - 1 ? 'end' : 'xfer',
     });
   });
 
+  const uniqueStops: string[] = [];
+  for (const node of nodes) {
+    if (uniqueStops[uniqueStops.length - 1] !== node.label) {
+      uniqueStops.push(node.label);
+    }
+  }
+
   return (
     <figure className="travel-figure" aria-label="Visual journey overview">
-      <svg viewBox={`0 0 ${width} 74`} role="img" aria-label="Journey route legs and stops diagram">
+      <svg viewBox={`0 0 ${width} 26`} role="img" aria-label="Journey route legs and stops diagram">
         {segments.map((s, idx) => (
-          <g key={idx}>
-            <line
-              x1={s.x1}
-              y1={36}
-              x2={s.x2}
-              y2={36}
-              stroke={
-                s.mode === 'metro'
-                  ? '#223548'
-                  : s.mode === 'drive'
-                    ? '#D9822B'
-                    : s.mode === 'walk'
-                      ? '#7DA7D9'
-                      : '#4A7BB8'
-              }
-              strokeWidth={s.mode === 'walk' ? 4 : 6}
-              strokeDasharray={s.mode === 'walk' ? '5 4' : undefined}
-              strokeLinecap="round"
-            />
-            <text x={(s.x1 + s.x2) / 2} y={20} textAnchor="middle" fontSize="10" fontWeight="700" fill="#223548">
-              {s.label} · {s.dur}
-            </text>
-          </g>
+          <line
+            key={idx}
+            x1={s.x1}
+            y1={13}
+            x2={s.x2}
+            y2={13}
+            stroke={legModeColor(s.mode)}
+            strokeWidth={s.mode === 'walk' ? 4 : 6}
+            strokeDasharray={s.mode === 'walk' ? '5 4' : undefined}
+            strokeLinecap="round"
+          />
         ))}
         {nodes.map((n, idx) => (
-          <g key={idx}>
-            <circle
-              cx={n.x}
-              cy={36}
-              r={n.kind === 'xfer' ? 5.5 : 7}
-              fill={n.kind === 'start' ? '#FFF7CC' : n.kind === 'end' ? '#E06D53' : '#FFFFFF'}
-              stroke="#223548"
-              strokeWidth={2.2}
-            />
-            <text
-              x={n.x}
-              y={59}
-              textAnchor={idx === 0 ? 'start' : idx === nodes.length - 1 ? 'end' : 'middle'}
-              fontSize="9.5"
-              fill="#2F4860"
-            >
-              {n.label}
-            </text>
-          </g>
+          <circle
+            key={idx}
+            cx={n.x}
+            cy={13}
+            r={n.kind === 'xfer' ? 5 : 6.5}
+            fill={n.kind === 'start' ? '#FFF7CC' : n.kind === 'end' ? '#E06D53' : '#FFFFFF'}
+            stroke="#223548"
+            strokeWidth={2}
+          >
+            <title>{n.label}</title>
+          </circle>
         ))}
       </svg>
+      <div className="travel-figure-legs" aria-label="Journey legs">
+        {segments.map((s, idx) => (
+          <span key={idx} className="travel-leg-chip">
+            <span className="travel-leg-dot" style={{ background: legModeColor(s.mode) }} aria-hidden="true" />
+            <span>
+              {s.label} · {s.dur}
+            </span>
+          </span>
+        ))}
+      </div>
+      <div className="travel-figure-stops" aria-label="Journey stops">
+        {uniqueStops.map((stop, idx) => (
+          <span key={`${stop}-${idx}`} className="travel-stop-item">
+            {idx > 0 && (
+              <span className="travel-stop-sep" aria-hidden="true">
+                →
+              </span>
+            )}
+            <span>{stop}</span>
+          </span>
+        ))}
+      </div>
       <figcaption className="travel-figure-caption">
         <span>Start → {legs.filter((l) => l.mode !== 'walk').length > 1 ? `${legs.filter((l) => l.mode !== 'walk').length - 1} change → ` : ''}Destination</span>
         <strong>
@@ -376,49 +394,74 @@ function RouteProgressFigure({
   onSelectBus: (bus: TrackedLiveBus) => void;
 }) {
   const totalStops = Math.max(2, tracked.stops.length);
-  const width = 310;
-  const left = 18;
-  const right = width - 18;
+  const width = 320;
+  const left = 14;
+  const right = width - 14;
   const span = right - left;
-  const firstStop = tracked.stops[0]?.stop_name.slice(0, 15) || 'Start';
-  const lastStop = tracked.stops[tracked.stops.length - 1]?.stop_name.slice(0, 15) || 'End';
+  const firstStop = tracked.stops[0]?.stop_name || 'Start';
+  const lastStop = tracked.stops[tracked.stops.length - 1]?.stop_name || 'End';
+  const selectedBus = tracked.live_buses.find((b) => b.vehicle_id === activeBusId) ?? null;
 
   return (
     <figure className="travel-figure" aria-label="Live bus positions along route">
-      <svg viewBox={`0 0 ${width} 76`} role="img" aria-label="Tracked route line with live bus markers">
-        <line x1={left} y1={38} x2={right} y2={38} stroke="#7DA7D9" strokeWidth={5} strokeLinecap="round" />
-        <circle cx={left} cy={38} r={6} fill="#FFFFFF" stroke="#223548" strokeWidth={2} />
-        <circle cx={right} cy={38} r={6} fill="#FFFFFF" stroke="#223548" strokeWidth={2} />
+      <svg viewBox={`0 0 ${width} 26`} role="img" aria-label="Tracked route line with live bus markers">
+        <line x1={left} y1={13} x2={right} y2={13} stroke="#7DA7D9" strokeWidth={5} strokeLinecap="round" />
+        <circle cx={left} cy={13} r={5.5} fill="#FFFFFF" stroke="#223548" strokeWidth={2} />
+        <circle cx={right} cy={13} r={5.5} fill="#FFFFFF" stroke="#223548" strokeWidth={2} />
         {tracked.live_buses.map((b) => {
           const seq = b.upcoming_stops[0]?.seq ?? Math.max(1, Math.round(totalStops / 2));
           const ratio = Math.max(0.03, Math.min(0.97, (seq - 1) / (totalStops - 1)));
           const cx = left + ratio * span;
           const isSel = b.vehicle_id === activeBusId;
           return (
-            <g key={b.vehicle_id} style={{ cursor: 'pointer' }} onClick={() => onSelectBus(b)}>
+            <g
+              key={b.vehicle_id}
+              role="button"
+              tabIndex={0}
+              aria-label={`Select bus ${b.vehicle_id}`}
+              style={{ cursor: 'pointer' }}
+              onClick={() => onSelectBus(b)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onSelectBus(b);
+                }
+              }}
+            >
               <circle
                 cx={cx}
-                cy={38}
-                r={isSel ? 9 : 7}
+                cy={13}
+                r={isSel ? 8.5 : 6.5}
                 fill={isSel ? '#E06D53' : '#FFF7CC'}
                 stroke="#223548"
-                strokeWidth={2.2}
-              />
-              {isSel && (
-                <text x={cx} y={19} textAnchor="middle" fontSize="9.5" fontWeight="700" fill="#223548">
-                  {b.vehicle_id}
-                </text>
-              )}
+                strokeWidth={2}
+              >
+                <title>{b.vehicle_id}</title>
+              </circle>
             </g>
           );
         })}
-        <text x={left} y={61} textAnchor="start" fontSize="9.5" fill="#2F4860">
-          {firstStop}
-        </text>
-        <text x={right} y={61} textAnchor="end" fontSize="9.5" fill="#2F4860">
-          {lastStop}
-        </text>
       </svg>
+      {selectedBus && (
+        <div className="travel-figure-legs" aria-label="Selected bus">
+          <span className="travel-leg-chip">
+            <span className="travel-leg-dot" style={{ background: '#E06D53' }} aria-hidden="true" />
+            <span>
+              Bus {selectedBus.vehicle_id}
+              {selectedBus.nearest_stop_name ? ` · near ${selectedBus.nearest_stop_name}` : ''}
+            </span>
+          </span>
+        </div>
+      )}
+      <div className="travel-figure-stops" aria-label="Route endpoints">
+        <span className="travel-stop-item">{firstStop}</span>
+        <span className="travel-stop-item">
+          <span className="travel-stop-sep" aria-hidden="true">
+            →
+          </span>
+          <span>{lastStop}</span>
+        </span>
+      </div>
       <figcaption className="travel-figure-caption">
         <span>{tracked.stops.length} stops total</span>
         <strong>{tracked.live_buses.length} active bus(es)</strong>
@@ -551,6 +594,7 @@ export function DelhiAtlas({
   useEffect(() => {
     let cancelled = false;
     let ro: ResizeObserver | null = null;
+    let resizeRaf = 0;
     let fallbackTimer: number | null = null;
 
     loadMapLibre()
@@ -830,7 +874,13 @@ export function DelhiAtlas({
           if (!map.getSource('mosaic-network')) useOsmFallback();
         }, 4000);
 
-        ro = new ResizeObserver(() => map.resize());
+        const scheduleResize = () => {
+          cancelAnimationFrame(resizeRaf);
+          resizeRaf = requestAnimationFrame(() => {
+            if (!cancelled) map.resize();
+          });
+        };
+        ro = new ResizeObserver(scheduleResize);
         ro.observe(containerRef.current);
         mapRef.current = map;
       })
@@ -840,6 +890,7 @@ export function DelhiAtlas({
 
     return () => {
       cancelled = true;
+      cancelAnimationFrame(resizeRaf);
       if (fallbackTimer) window.clearTimeout(fallbackTimer);
       ro?.disconnect();
       Object.values(trackMarkersRef.current).forEach((m) => m.marker.remove());
@@ -1149,12 +1200,123 @@ export function DelhiAtlas({
   return (
     <div className={hasSidePanel ? 'atlas-stage has-side' : 'atlas-stage'}>
       <section className="atlas" aria-label="Delhi map">
-        <div ref={containerRef} className="maplibre-host" />
-        {mapError && (
-          <div className="map-fallback-note">
-            Map tiles could not load — check <Link href="/coverage">Data &amp; coverage</Link>.
+        <div className="atlas-map-viewport">
+          <div ref={containerRef} className="maplibre-host" />
+          {mapError && (
+            <div className="map-fallback-note">
+              Map tiles could not load — check <Link href="/coverage">Data &amp; coverage</Link>.
+            </div>
+          )}
+
+          <div className="atlas-right-stack">
+            <details className="map-layers">
+              <summary>
+                <Layers size={16} /> Map layers
+              </summary>
+              {['Routes', 'Stops', 'Vehicles', 'Alerts'].map((layer) => (
+                <label key={layer}>
+                  <input type="checkbox" checked={layers.includes(layer)} onChange={() => onToggleLayer(layer)} />
+                  {layer}
+                </label>
+              ))}
+              <small>
+                Navy: Metro / trip · Blue: Bus · Yellow: Moving bus · Coral: Slow bus (&lt;6 km/h)
+                <br />
+                {lastFeedTs ? `Updated ${new Date(lastFeedTs).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })}` : 'Waiting for feed'}
+              </small>
+            </details>
+
+            {selected && (
+              <aside className="map-inspector" aria-label="Selected map item">
+                <div className="chip-row">
+                  <SourceTag source={selected.source} />
+                  <strong>{selected.title}</strong>
+                  <button type="button" className="swap" aria-label="Close details" onClick={() => setSelected(null)}>
+                    <X size={15} />
+                  </button>
+                </div>
+                <small>{selected.subtitle}</small>
+                <p>{selected.detail}</p>
+                {selected.kind === 'stop' && selected.stopName && (
+                  <div className="chip-row">
+                    <button
+                      type="button"
+                      className="v3-secondary"
+                      onClick={() => {
+                        update({
+                          from: selected.stopName!,
+                          fromId: selected.stopId || '',
+                          fromLatLon: selected.lat != null && selected.lon != null ? [selected.lat, selected.lon] : null,
+                        });
+                        router.push('/plan');
+                      }}
+                    >
+                      Start trip here
+                    </button>
+                    <button
+                      type="button"
+                      className="v3-secondary"
+                      onClick={() => {
+                        update({
+                          to: selected.stopName!,
+                          toId: selected.stopId || '',
+                          toLatLon: selected.lat != null && selected.lon != null ? [selected.lat, selected.lon] : null,
+                        });
+                        router.push('/plan');
+                      }}
+                    >
+                      End trip here
+                    </button>
+                  </div>
+                )}
+                {selected.kind === 'bus' && (
+                  <div className="chip-row">
+                    {selected.routeId && selected.routeId !== 'Unknown' && (
+                      <button
+                        type="button"
+                        className="v3-primary"
+                        onClick={() => {
+                          setTrackedRouteId(selected.routeId!);
+                          if (selected.vehicleId) setSelectedLiveBusId(selected.vehicleId);
+                          if (selected.lat != null && selected.lon != null) {
+                            mapRef.current?.flyTo({ center: [selected.lon, selected.lat], zoom: 14.0 });
+                          }
+                          setRouteQuery(`Bus ${selected.routeId}`);
+                          setRouteDropdownOpen(false);
+                          setSelected(null);
+                        }}
+                      >
+                        Track Bus {selected.routeId} live
+                      </button>
+                    )}
+                    <Link
+                      className="text-link"
+                      href={
+                        selected.routeId && selected.routeId !== 'Unknown'
+                          ? `/reliability?route=${encodeURIComponent(selected.routeId)}`
+                          : '/reliability'
+                      }
+                    >
+                      Check reliability <ArrowRight size={14} />
+                    </Link>
+                  </div>
+                )}
+                {selected.kind === 'alert' && (
+                  <Link className="text-link" href="/alerts">
+                    View closures &amp; alternatives <ArrowRight size={14} />
+                  </Link>
+                )}
+              </aside>
+            )}
           </div>
-        )}
+
+          <div className="atlas-tools">
+            <span>
+              <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> ·{' '}
+              <a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a>
+            </span>
+          </div>
+        </div>
 
         <div className="map-dock">
           <span className="kicker">
@@ -1266,115 +1428,6 @@ export function DelhiAtlas({
               </button>
             ) : null}
           </div>
-        </div>
-
-        <div className="atlas-right-stack">
-          <details className="map-layers">
-            <summary>
-              <Layers size={16} /> Map layers
-            </summary>
-            {['Routes', 'Stops', 'Vehicles', 'Alerts'].map((layer) => (
-              <label key={layer}>
-                <input type="checkbox" checked={layers.includes(layer)} onChange={() => onToggleLayer(layer)} />
-                {layer}
-              </label>
-            ))}
-            <small>
-              Navy: Metro / trip · Blue: Bus · Yellow: Moving bus · Coral: Slow bus (&lt;6 km/h)
-              <br />
-              {lastFeedTs ? `Updated ${new Date(lastFeedTs).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })}` : 'Waiting for feed'}
-            </small>
-          </details>
-
-          {selected && (
-            <aside className="map-inspector" aria-label="Selected map item">
-              <div className="chip-row">
-                <SourceTag source={selected.source} />
-                <strong>{selected.title}</strong>
-                <button type="button" className="swap" aria-label="Close details" onClick={() => setSelected(null)}>
-                  <X size={15} />
-                </button>
-              </div>
-              <small>{selected.subtitle}</small>
-              <p>{selected.detail}</p>
-              {selected.kind === 'stop' && selected.stopName && (
-                <div className="chip-row">
-                  <button
-                    type="button"
-                    className="v3-secondary"
-                    onClick={() => {
-                      update({
-                        from: selected.stopName!,
-                        fromId: selected.stopId || '',
-                        fromLatLon: selected.lat != null && selected.lon != null ? [selected.lat, selected.lon] : null,
-                      });
-                      router.push('/plan');
-                    }}
-                  >
-                    Start trip here
-                  </button>
-                  <button
-                    type="button"
-                    className="v3-secondary"
-                    onClick={() => {
-                      update({
-                        to: selected.stopName!,
-                        toId: selected.stopId || '',
-                        toLatLon: selected.lat != null && selected.lon != null ? [selected.lat, selected.lon] : null,
-                      });
-                      router.push('/plan');
-                    }}
-                  >
-                    End trip here
-                  </button>
-                </div>
-              )}
-              {selected.kind === 'bus' && (
-                <div className="chip-row">
-                  {selected.routeId && selected.routeId !== 'Unknown' && (
-                    <button
-                      type="button"
-                      className="v3-primary"
-                      onClick={() => {
-                        setTrackedRouteId(selected.routeId!);
-                        if (selected.vehicleId) setSelectedLiveBusId(selected.vehicleId);
-                        if (selected.lat != null && selected.lon != null) {
-                          mapRef.current?.flyTo({ center: [selected.lon, selected.lat], zoom: 14.0 });
-                        }
-                        setRouteQuery(`Bus ${selected.routeId}`);
-                        setRouteDropdownOpen(false);
-                        setSelected(null);
-                      }}
-                    >
-                      Track Bus {selected.routeId} live
-                    </button>
-                  )}
-                  <Link
-                    className="text-link"
-                    href={
-                      selected.routeId && selected.routeId !== 'Unknown'
-                        ? `/reliability?route=${encodeURIComponent(selected.routeId)}`
-                        : '/reliability'
-                    }
-                  >
-                    Check reliability <ArrowRight size={14} />
-                  </Link>
-                </div>
-              )}
-              {selected.kind === 'alert' && (
-                <Link className="text-link" href="/alerts">
-                  View closures &amp; alternatives <ArrowRight size={14} />
-                </Link>
-              )}
-            </aside>
-          )}
-        </div>
-
-        <div className="atlas-tools">
-          <span>
-            <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> ·{' '}
-            <a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a>
-          </span>
         </div>
       </section>
 

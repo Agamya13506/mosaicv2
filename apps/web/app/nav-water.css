@@ -25,7 +25,7 @@
 .liquid-navigation .nav-item:focus-visible { z-index:3; outline:2px solid var(--butter); }
 @media(prefers-reduced-transparency:reduce),(forced-colors:active) {
   .liquid-navigation .navigation-lens { display:none; }
-  .liquid-navigation button[aria-current=page] { background:var(--butter); color:var(--deep); outline:1px solid; }
+  .liquid-navigation button[aria-current=page] { background:var(--butter); color:var(--deep,var(--navy-deep,#223548)); outline:1px solid; }
 }
 .lens-optics { position:absolute; inset:0; filter:url(#contact-lens-refraction); }
 @media(prefers-reduced-motion:no-preference) {

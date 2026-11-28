@@ -463,23 +463,25 @@ export function Planner() {
               placeholder="Connaught Place, Delhi Cantt, AIIMS..."
               onSelect={(from, fromId, fromLatLon) => update({ from, fromId, fromLatLon })}
             />
-            <button
-              className="swap"
-              type="button"
-              aria-label="Swap start and destination"
-              onClick={() =>
-                update({
-                  from: draft.to,
-                  to: draft.from,
-                  fromId: draft.toId,
-                  toId: draft.fromId,
-                  fromLatLon: draft.toLatLon,
-                  toLatLon: draft.fromLatLon,
-                })
-              }
-            >
-              <ArrowUpDown size={18} />
-            </button>
+            <div className="chip-row" style={{ justifyContent: 'flex-end' }}>
+              <button
+                className="swap"
+                type="button"
+                aria-label="Swap start and destination"
+                onClick={() =>
+                  update({
+                    from: draft.to,
+                    to: draft.from,
+                    fromId: draft.toId,
+                    toId: draft.fromId,
+                    fromLatLon: draft.toLatLon,
+                    toLatLon: draft.fromLatLon,
+                  })
+                }
+              >
+                <ArrowUpDown size={18} />
+              </button>
+            </div>
             <StopAutocomplete
               label="Going to (area, landmark, or stop)"
               value={draft.to}
@@ -487,10 +489,11 @@ export function Planner() {
               onSelect={(to, toId, toLatLon) => update({ to, toId, toLatLon })}
             />
           </div>
-          <label>
+          <label style={{ minWidth: 0, maxWidth: '100%' }}>
             When are you leaving?
             <input
               type="datetime-local"
+              style={{ minWidth: 0, width: '100%', maxWidth: '100%' }}
               value={draft.departure}
               onChange={(e) => update({ departure: e.target.value })}
             />
@@ -512,7 +515,7 @@ export function Planner() {
           {travelMode !== 'personal' && (
             <label className="step-free-toggle">
               <input type="checkbox" checked={stepFree} onChange={(e) => setStepFree(e.target.checked)} />
-              Prefer step-free Metro stations with lifts
+              <span style={{ minWidth: 0 }}>Prefer step-free Metro stations with lifts</span>
             </label>
           )}
           <div className="chip-row">
@@ -536,10 +539,11 @@ export function Planner() {
           {savedCommutes.length > 0 && (
             <div className="saved-pill-row">
               {savedCommutes.map((c) => (
-                <span key={c.id} className="chip-row">
+                <span key={c.id} className="chip-row" style={{ maxWidth: '100%' }}>
                   <button
                     type="button"
                     className="bus-pill"
+                    style={{ maxWidth: '100%', minWidth: 0 }}
                     onClick={() => {
                       update({
                         from: c.from,
@@ -959,9 +963,15 @@ export function Alerts() {
                 Official notice link (URL)
                 <input type="url" required placeholder="https://traffic.delhipolice.gov.in/..." value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} />
               </label>
-              <label>
+              <label style={{ minWidth: 0, maxWidth: '100%' }}>
                 Time of notice
-                <input type="datetime-local" required value={noticeTime} onChange={(e) => setNoticeTime(e.target.value)} />
+                <input
+                  type="datetime-local"
+                  style={{ minWidth: 0, width: '100%', maxWidth: '100%' }}
+                  required
+                  value={noticeTime}
+                  onChange={(e) => setNoticeTime(e.target.value)}
+                />
               </label>
               <label>
                 Closed stop or Metro station ID (e.g. metro:180 or bus:6761)

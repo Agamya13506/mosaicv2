@@ -12,17 +12,33 @@ export function LiquidNavigation({ active, children }: { active: string; childre
     const element = nav.current, indicator = lens.current;
     if (!element || !indicator) return;
     let frame = 0;
+    let resizeFrame = 0;
+    let cancelled = false;
+    let lastNavW = 0;
+    let lastNavH = 0;
+    let lastPaintedW = -1;
+    let lastPaintedH = -1;
     const preference = matchMedia('(prefers-reduced-motion: reduce)');
     const target = { x: 0, y: 0, width: 0, height: 0 };
     const paint = () => {
       const s = state.current;
-      indicator.style.transform = `translate3d(${s.x}px, ${s.y}px, 0)`;
-      indicator.style.width = `${s.width}px`;
-      indicator.style.height = `${s.height}px`;
-      // Surface tension stretches the lens along its velocity.
+      // Surface tension stretches the lens along its velocity using compositor-only transforms.
       const stretchX = Math.min(Math.abs(s.vx) / 3200, .35);
       const stretchY = Math.min(Math.abs(s.vy) / 3200, .35);
-      indicator.style.transform += ` scale(${1 + stretchX*.35 - stretchY*.18},${1 + stretchY*.35 - stretchX*.18})`;
+      const sx = 1 + stretchX * .35 - stretchY * .18;
+      const sy = 1 + stretchY * .35 - stretchX * .18;
+      indicator.style.transform =
+        Math.abs(sx - 1) > .001 || Math.abs(sy - 1) > .001
+          ? `translate3d(${s.x}px, ${s.y}px, 0) scale(${sx}, ${sy})`
+          : `translate3d(${s.x}px, ${s.y}px, 0)`;
+      if (Math.abs(lastPaintedW - s.width) > .05) {
+        indicator.style.width = `${s.width}px`;
+        lastPaintedW = s.width;
+      }
+      if (Math.abs(lastPaintedH - s.height) > .05) {
+        indicator.style.height = `${s.height}px`;
+        lastPaintedH = s.height;
+      }
       if (sample.current) {
         const zoom = 1.14;
         const left = -s.x*zoom + s.width*(1-zoom)/2;
@@ -31,25 +47,40 @@ export function LiquidNavigation({ active, children }: { active: string; childre
       }
       indicator.style.opacity = '1';
     };
-    const measure = () => {
+    const measure = (snap = false) => {
+      if (cancelled) return;
       const selected = element.querySelector<HTMLElement>('[aria-current="page"]');
       if (!selected) return;
       const n = element.getBoundingClientRect(), r = selected.getBoundingClientRect();
+      if (n.width === 0 || n.height === 0 || r.width === 0 || r.height === 0) return;
+      lastNavW = n.width;
+      lastNavH = n.height;
       const buttons = element.querySelectorAll<HTMLElement>('button.nav-item');
-      buttons.forEach((button,index) => {
+      buttons.forEach((button, index) => {
         const copy = sample.current?.children[index] as HTMLElement | undefined;
         if (!copy) return;
         const box = button.getBoundingClientRect();
-        Object.assign(copy.style, {left:box.left-n.left+'px',top:box.top-n.top+'px',width:box.width+'px',height:box.height+'px'});
+        Object.assign(copy.style, {
+          left: `${box.left - n.left - element.clientLeft}px`,
+          top: `${box.top - n.top - element.clientTop}px`,
+          width: `${box.width}px`,
+          height: `${box.height}px`,
+        });
       });
-      Object.assign(target, { x: r.left - n.left, y: r.top - n.top, width: r.width, height: r.height });
+      Object.assign(target, {
+        x: r.left - n.left - element.clientLeft,
+        y: r.top - n.top - element.clientTop,
+        width: r.width,
+        height: r.height,
+      });
       cancelAnimationFrame(frame);
-      if (!state.current.ready || preference.matches) {
+      if (snap || !state.current.ready || preference.matches) {
         Object.assign(state.current, target, { vx: 0, vy: 0, vw: 0, vh: 0, ready: true });
         paint(); return;
       }
       let last = performance.now();
       const step = (now: number) => {
+        if (cancelled) return;
         const dt = Math.min((now - last) / 1000, .032); last = now;
         const s = state.current;
         let moving = false;
@@ -64,14 +95,39 @@ export function LiquidNavigation({ active, children }: { active: string; childre
       };
       frame = requestAnimationFrame(step);
     };
-    measure();
-    const observer = new ResizeObserver(measure); observer.observe(element);
-    preference.addEventListener('change', measure);
-    return () => { cancelAnimationFrame(frame); observer.disconnect(); preference.removeEventListener('change', measure); };
+    const scheduleSnap = () => {
+      cancelAnimationFrame(resizeFrame);
+      resizeFrame = requestAnimationFrame(() => measure(true));
+    };
+    measure(false);
+    const observer = new ResizeObserver((entries) => {
+      const box = entries[0]?.contentRect;
+      if (!state.current.ready || !box || Math.abs(box.width - lastNavW) > .5 || Math.abs(box.height - lastNavH) > .5) {
+        scheduleSnap();
+      }
+    });
+    observer.observe(element);
+    const onPrefChange = () => measure(true);
+    window.addEventListener('resize', scheduleSnap, { passive: true });
+    window.addEventListener('orientationchange', scheduleSnap);
+    preference.addEventListener('change', onPrefChange);
+    void document.fonts?.ready.then(() => {
+      if (!cancelled) scheduleSnap();
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+      cancelAnimationFrame(resizeFrame);
+      observer.disconnect();
+      window.removeEventListener('resize', scheduleSnap);
+      window.removeEventListener('orientationchange', scheduleSnap);
+      preference.removeEventListener('change', onPrefChange);
+    };
   }, [active]);
   function highlight(e: React.PointerEvent<HTMLElement>) {
     if (!lens.current || e.pointerType==='touch') return;
     const rect=lens.current.getBoundingClientRect();
+    if (!rect.width) return;
     lens.current.style.setProperty('--shine-x', Math.max(15,Math.min(85,(e.clientX-rect.left)/rect.width*100))+'%');
   }
   return <nav onPointerMove={highlight} ref={nav} aria-label="Workspace" className="liquid-navigation">
@@ -93,10 +149,10 @@ export function ViewTransition({ view, children }: { view: string; children: Rea
     const node = ref.current;
     if (!node) return;
     const current = animation.current?.playState === 'running' ? getComputedStyle(node) : null;
-    const from = current ? { opacity: current.opacity, transform: current.transform } : { opacity: '0', transform: 'translateY(4px)' };
+    const from = current ? { opacity: current.opacity, transform: current.transform } : { opacity: '0', transform: 'translate3d(0, 4px, 0)' };
     animation.current?.cancel();
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    animation.current = node.animate([from, { opacity: '1', transform: 'translateY(0)' }], { duration: 180, easing: 'cubic-bezier(.22,1,.36,1)' });
+    animation.current = node.animate([from, { opacity: '1', transform: 'translate3d(0, 0, 0)' }], { duration: 180, easing: 'cubic-bezier(.22,1,.36,1)' });
   }, [view]);
   useEffect(() => {
     const preference = matchMedia('(prefers-reduced-motion: reduce)');

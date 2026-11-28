@@ -34,7 +34,10 @@
 }
 @keyframes surface-drift {from{transform:translateY(2px) rotate(-1deg)}to{transform:translateY(-5px) rotate(1deg)}}
 @media(max-width:680px){
- .water-pocket {grid-template-columns:1fr;gap:22px}.drop-well {grid-row:1}.hero-drop{width:min(42vw,175px)}
+ .delhi .water-pocket {padding:20px 18px;border-radius:26px;min-height:auto}
+ .delhi .water-pocket h1 {font-size:clamp(42px,11vw,56px);margin:8px 0 12px}
+ .home-description {font-size:15px}
+ .water-pocket {grid-template-columns:1fr;gap:18px}.drop-well {grid-row:1}.hero-drop{width:min(42vw,175px)}
  .conditions-readings{grid-template-columns:1fr}.conditions-reading{display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:center;gap:8px 12px;border:0;border-bottom:1px solid var(--cobalt)}
  .delhi .conditions-readings h3{margin:0}.conditions-provenance{grid-column:2/-1;margin-top:0}.conditions-value{font-size:30px}
 }
